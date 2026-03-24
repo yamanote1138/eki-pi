@@ -268,6 +268,68 @@
     .modal .modal-close:hover { color: var(--text); border-color: var(--text-dim); }
 
     .empty { text-align: center; color: var(--text-dim); padding: 2rem 0; font-size: 0.9rem; }
+
+    .shutdown-btn {
+      display: block;
+      width: 100%;
+      padding: 0.75rem 1rem;
+      margin-top: 2rem;
+      border: 2px solid var(--error);
+      border-radius: 8px;
+      background: transparent;
+      color: var(--error);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .shutdown-btn:hover { background: var(--error); color: #fff; }
+    .shutdown-btn:active { transform: scale(0.97); }
+
+    .confirm-modal {
+      text-align: center;
+    }
+    .confirm-modal p {
+      font-size: 0.9rem;
+      color: var(--text);
+      margin-bottom: 1rem;
+      line-height: 1.5;
+    }
+    .confirm-modal .confirm-actions {
+      display: flex;
+      gap: 0.75rem;
+    }
+    .confirm-modal .confirm-actions button {
+      flex: 1;
+      padding: 0.6rem 1rem;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      transition: all 0.15s;
+    }
+    .confirm-modal .cancel-btn {
+      background: transparent;
+      color: var(--text-dim);
+    }
+    .confirm-modal .cancel-btn:hover { color: var(--text); border-color: var(--text-dim); }
+    .confirm-modal .danger-btn {
+      background: var(--error);
+      color: #fff;
+      border-color: var(--error);
+    }
+    .confirm-modal .danger-btn:hover { background: #c0392b; }
+
+    .dummy-modal p {
+      font-size: 1rem;
+      color: var(--text);
+      margin-bottom: 1rem;
+      line-height: 1.6;
+    }
+    .dummy-modal .modal-close {
+      margin-top: 0.5rem;
+    }
   </style>
 </head>
 <body>
@@ -351,6 +413,29 @@
 
   <div v-if="sounds.length === 0" class="empty">No sounds found</div>
 
+  <button class="shutdown-btn" @click="showShutdownConfirm = true">Shutdown Pi</button>
+
+  <!-- Shutdown confirm modal -->
+  <div v-if="showShutdownConfirm" class="modal-overlay" @click.self="showShutdownConfirm = false">
+    <div class="modal confirm-modal">
+      <h3>Shutdown</h3>
+      <p>Are you sure you want to shut down the Pi?<br>You'll need physical access to turn it back on.</p>
+      <div class="confirm-actions">
+        <button class="cancel-btn" @click="showShutdownConfirm = false">Cancel</button>
+        <button class="danger-btn" @click="doShutdown">Shut it down</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dummy modal (non-Pi response) -->
+  <div v-if="dummyMessage" class="modal-overlay" @click.self="dummyMessage = null">
+    <div class="modal dummy-modal">
+      <h3>Nice try</h3>
+      <p>{{ dummyMessage }}</p>
+      <button class="modal-close" @click="dummyMessage = null">I deserve this</button>
+    </div>
+  </div>
+
   <!-- Upload modal -->
   <div v-if="uploadCategory" class="modal-overlay" @click.self="uploadCategory = null">
     <div class="modal">
@@ -382,6 +467,8 @@ createApp({
     const dragging = ref(false)
     const sections = Vue.reactive({ ekiMelo: false, announcements: false, background: false })
     const uploadCategory = ref(null)
+    const showShutdownConfirm = ref(false)
+    const dummyMessage = ref(null)
     const volumes = ref({ background: 30, 'eki-melo': 50, announcements: 50 })
     const maxVolume = ref(80)
     const volumeControls = [
@@ -588,6 +675,21 @@ createApp({
       if (file) uploadFile(file)
     }
 
+    async function doShutdown() {
+      showShutdownConfirm.value = false
+      try {
+        const res = await api('/shutdown')
+        const data = await res.json()
+        if (data.status === 'denied') {
+          dummyMessage.value = data.message
+        } else {
+          setStatus(data.message, '', 30000)
+        }
+      } catch {
+        setStatus('Shutdown request failed', 'error')
+      }
+    }
+
     onMounted(() => { loadSounds(); loadVolumes() })
 
     return {
@@ -595,6 +697,7 @@ createApp({
       statusText, statusClass, looping, dragging,
       volumes, maxVolume, volumeControls,
       uploadCategory, openUpload,
+      showShutdownConfirm, dummyMessage, doShutdown,
       langOf, displayName,
       play, toggleLoop, stop, stopAll,
       playRandom, playAnnouncement, playEkiMelo,

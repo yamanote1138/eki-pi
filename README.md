@@ -50,6 +50,7 @@ Open `http://raspi-zero.local:8000/` in a browser. The control panel groups soun
 - **Eki-Melo** — plays a random station melody
 - **Random** — plays any random sound
 - **Stop** — stops all playback
+- **Shutdown Pi** — shuts down the Pi (on non-Pi hosts, displays a message of disappointment)
 
 ## API
 
@@ -69,6 +70,7 @@ All routes are under `/api`.
 | `/api/volume/{category}/{level}` | GET | Set volume for a category (0-100, clamped to max) |
 | `/api/upload` | POST | Upload a sound file (multipart, .wav/.mp3/.ogg, max 50MB) |
 | `/api/upload?category=eki-melo` | POST | Upload to a specific category subdirectory |
+| `/api/shutdown` | GET | Shut down the Pi (no-op with insult on non-Pi hosts) |
 
 Sound IDs match the filename stem — `seseragi.mp3` is `/api/play/seseragi`. Full filenames also work.
 

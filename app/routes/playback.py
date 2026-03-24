@@ -1,7 +1,11 @@
+import logging
+import subprocess
+
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app import actions
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -73,3 +77,22 @@ def set_volume(request: Request, category: str, level: int):
         raise HTTPException(400, detail="Volume must be 0-100")
     actual = audio.set_volume(category, level)
     return audio.get_volumes()
+
+
+@router.get("/shutdown")
+def shutdown_pi(request: Request):
+    from app.main import IS_PI
+
+    if not IS_PI:
+        return {
+            "status": "denied",
+            "message": (
+                "This is a Mac, you absolute donut. "
+                "What exactly did you think was going to happen? "
+                "Go find the actual Pi if you want to shut something down."
+            ),
+        }
+
+    logger.info("Shutdown requested via Web UI")
+    subprocess.Popen(["sudo", "shutdown", "-h", "now"])
+    return {"status": "ok", "message": "Shutting down... goodbye, cruel world."}
