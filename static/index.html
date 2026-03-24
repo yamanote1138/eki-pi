@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>eki-pi</title>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <style>
+    :root {
+      --bg: #1a1a2e;
+      --surface: #16213e;
+      --border: #0f3460;
+      --accent: #e94560;
+      --accent-hover: #ff6b81;
+      --text: #eee;
+      --text-dim: #8892a4;
+      --success: #2ecc71;
+      --warning: #f39c12;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    #app { max-width: 600px; margin: 0 auto; padding: 1.5rem 1rem; }
+
+    header {
+      text-align: center;
+      margin-bottom: 2rem;
+      padding-bottom: 1rem;
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: 0.05em; }
+    header p { color: var(--text-dim); font-size: 0.85rem; margin-top: 0.25rem; }
+
+    .controls {
+      display: flex;
+      gap: 0.75rem;
+      margin-bottom: 1.5rem;
+    }
+    .controls button {
+      flex: 1;
+      padding: 0.75rem 1rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.95rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .controls button:hover { border-color: var(--accent); color: var(--accent); }
+    .controls button:active { transform: scale(0.97); }
+    .controls .stop-btn:hover { border-color: var(--accent); background: var(--accent); color: #fff; }
+
+    .status-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.6rem 1rem;
+      margin-bottom: 1.5rem;
+      font-size: 0.85rem;
+      color: var(--text-dim);
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      min-height: 2.5rem;
+    }
+    .status-bar .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--success);
+      flex-shrink: 0;
+    }
+    .status-bar .dot.error { background: var(--accent); }
+    .status-bar .dot.playing { background: var(--warning); animation: pulse 1s infinite; }
+    @keyframes pulse { 50% { opacity: 0.4; } }
+
+    .sound-list h2 {
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      margin-bottom: 0.75rem;
+    }
+    .sound-item {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.65rem 0.85rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 0.5rem;
+      transition: border-color 0.15s;
+    }
+    .sound-item:hover { border-color: var(--accent); }
+    .sound-name {
+      flex: 1;
+      font-size: 0.95rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sound-id { color: var(--text-dim); font-size: 0.8rem; }
+    .sound-actions { display: flex; gap: 0.4rem; }
+    .sound-actions button {
+      padding: 0.35rem 0.7rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-dim);
+      font-size: 0.8rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .sound-actions button:hover { color: var(--text); border-color: var(--accent); }
+    .sound-actions .loop-active { border-color: var(--warning); color: var(--warning); }
+
+    .upload-area {
+      margin-top: 1.5rem;
+      padding: 1.25rem;
+      border: 2px dashed var(--border);
+      border-radius: 8px;
+      text-align: center;
+      color: var(--text-dim);
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .upload-area:hover { border-color: var(--accent); }
+    .upload-area.dragging { border-color: var(--accent); background: rgba(233,69,96,0.05); }
+    .upload-area input { display: none; }
+
+    .empty { text-align: center; color: var(--text-dim); padding: 2rem 0; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>eki-pi</h1>
+    <p>model railway sound service</p>
+  </header>
+
+  <div class="controls">
+    <button @click="playRandom">Random</button>
+    <button class="stop-btn" @click="stopAll">Stop All</button>
+  </div>
+
+  <div class="status-bar">
+    <span class="dot" :class="statusClass"></span>
+    <span>{{ statusText }}</span>
+  </div>
+
+  <div class="sound-list">
+    <h2>Sounds ({{ sounds.length }})</h2>
+    <div v-if="sounds.length === 0" class="empty">No sounds found</div>
+    <div v-for="s in sounds" :key="s.id" class="sound-item">
+      <span class="sound-name">{{ s.filename }}</span>
+      <span class="sound-id">{{ s.id }}</span>
+      <div class="sound-actions">
+        <button @click="play(s.id)">Play</button>
+        <button @click="toggleLoop(s.id)" :class="{ 'loop-active': looping === s.id }">Loop</button>
+        <button @click="stop(s.id)">Stop</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="upload-area"
+       :class="{ dragging }"
+       @click="$refs.fileInput.click()"
+       @dragover.prevent="dragging = true"
+       @dragleave="dragging = false"
+       @drop.prevent="onDrop">
+    <input ref="fileInput" type="file" accept=".wav,.mp3,.ogg" @change="onFileSelect">
+    Drop a sound file here or click to upload (.wav, .mp3, .ogg)
+  </div>
+</div>
+
+<script>
+const { createApp, ref, onMounted } = Vue
+
+createApp({
+  setup() {
+    const sounds = ref([])
+    const statusText = ref('Ready')
+    const statusClass = ref('')
+    const looping = ref(null)
+    const dragging = ref(false)
+
+    const api = (path) => fetch(`/api${path}`)
+
+    function setStatus(text, cls = '', duration = 3000) {
+      statusText.value = text
+      statusClass.value = cls
+      if (cls !== 'playing') {
+        setTimeout(() => { statusText.value = 'Ready'; statusClass.value = '' }, duration)
+      }
+    }
+
+    async function loadSounds() {
+      try {
+        const res = await api('/list')
+        sounds.value = await res.json()
+      } catch {
+        setStatus('Failed to load sounds', 'error')
+      }
+    }
+
+    async function play(id) {
+      try {
+        const res = await api(`/play/${id}`)
+        const data = await res.json()
+        if (res.ok) {
+          setStatus(`Playing: ${data.filename}`, 'playing')
+        } else {
+          setStatus(data.detail || 'Not found', 'error')
+        }
+      } catch {
+        setStatus('Playback failed', 'error')
+      }
+    }
+
+    async function toggleLoop(id) {
+      if (looping.value === id) {
+        await stop(id)
+        looping.value = null
+        return
+      }
+      try {
+        const res = await api(`/play/${id}?loop=true`)
+        if (res.ok) {
+          looping.value = id
+          const data = await res.json()
+          setStatus(`Looping: ${data.filename}`, 'playing')
+        }
+      } catch {
+        setStatus('Loop failed', 'error')
+      }
+    }
+
+    async function stop(id) {
+      try {
+        await api(`/stop/${id}`)
+        if (looping.value === id) looping.value = null
+        setStatus('Stopped', '')
+      } catch {
+        setStatus('Stop failed', 'error')
+      }
+    }
+
+    async function stopAll() {
+      try {
+        await api('/stop')
+        looping.value = null
+        setStatus('All stopped', '')
+      } catch {
+        setStatus('Stop failed', 'error')
+      }
+    }
+
+    async function playRandom() {
+      try {
+        const res = await api('/random')
+        const data = await res.json()
+        if (res.ok) {
+          setStatus(`Playing: ${data.filename}`, 'playing')
+        }
+      } catch {
+        setStatus('Random failed', 'error')
+      }
+    }
+
+    async function uploadFile(file) {
+      const form = new FormData()
+      form.append('file', file)
+      try {
+        const res = await fetch('/api/upload', { method: 'POST', body: form })
+        const data = await res.json()
+        if (res.ok) {
+          setStatus(`Uploaded: ${data.filename}`, '')
+          await loadSounds()
+        } else {
+          setStatus(data.detail || 'Upload failed', 'error')
+        }
+      } catch {
+        setStatus('Upload failed', 'error')
+      }
+    }
+
+    function onFileSelect(e) {
+      if (e.target.files[0]) uploadFile(e.target.files[0])
+      e.target.value = ''
+    }
+
+    function onDrop(e) {
+      dragging.value = false
+      const file = e.dataTransfer.files[0]
+      if (file) uploadFile(file)
+    }
+
+    onMounted(loadSounds)
+
+    return {
+      sounds, statusText, statusClass, looping, dragging,
+      play, toggleLoop, stop, stopAll, playRandom,
+      onFileSelect, onDrop
+    }
+  }
+}).mount('#app')
+</script>
+</body>
+</html>

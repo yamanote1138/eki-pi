@@ -1,0 +1,32 @@
+# eki-pi configuration
+# Model railway sound service for Raspberry Pi
+
+host: 0.0.0.0
+port: 8000
+
+sound_dir: ./sounds
+
+audio:
+  frequency: 44100
+  channels: 8        # pygame mixer channels (0=ambient, 1-7=effects)
+  buffer: 512        # lower = less latency, higher = less CPU
+
+gpio:
+  enabled: false     # set true when button is wired up
+  button_pin: 17     # BCM numbering
+  long_press_seconds: 1.5
+  short_press_action: random  # "random" or "cycle"
+
+jmri:
+  enabled: false
+  host: jmri.local
+  port: 12080        # JMRI JSON/WebSocket server port
+  reconnect_interval: 10
+  event_mappings: []
+  # Example mapping:
+  # event_mappings:
+  #   - jmri_type: sensor
+  #     jmri_name: "IS:AUTO:0001"
+  #     jmri_state: ACTIVE
+  #     sound: horn.wav
+  #     loop: false
