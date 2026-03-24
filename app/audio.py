@@ -19,6 +19,7 @@ EFFECT_CHANNEL_START = 1
 class SoundInfo(BaseModel):
     id: str
     filename: str
+    category: str = ""
     numeric: bool = False
 
 
@@ -59,13 +60,13 @@ class AudioManager:
             logger.warning("Audio device unavailable: %s — running without audio", e)
 
     def _scan_sounds(self) -> dict[str, Path]:
-        """Scan sound directory and build ID-to-path index."""
+        """Scan sound directory (recursively) and build ID-to-path index."""
         index: dict[str, Path] = {}
         if not self._sound_dir.exists():
             logger.warning("Sound directory does not exist: %s", self._sound_dir)
             return index
 
-        for f in sorted(self._sound_dir.iterdir()):
+        for f in sorted(self._sound_dir.rglob("*")):
             if not f.is_file() or f.suffix.lower() not in ALLOWED_EXTENSIONS:
                 continue
             stem = f.stem
@@ -111,10 +112,16 @@ class AudioManager:
             if path.name in seen:
                 continue
             seen.add(path.name)
+            # Category = immediate subdirectory name (e.g. "eki-melo", "announcements")
+            try:
+                category = path.relative_to(self._sound_dir).parts[0] if path.parent != self._sound_dir else ""
+            except (ValueError, IndexError):
+                category = ""
             result.append(
                 SoundInfo(
                     id=path.stem,
                     filename=path.name,
+                    category=category,
                     numeric=path.stem.isdigit(),
                 )
             )
@@ -171,6 +178,62 @@ class AudioManager:
             return None
         choice = random_mod.choice(sounds)
         return self.play(choice.id)
+
+    def play_next(self) -> PlayResult | None:
+        """Play the next sound in sequence (cycles)."""
+        sounds = self.list_sounds()
+        if not sounds:
+            return None
+        self._next_sound_index = (getattr(self, "_next_sound_index", -1) + 1) % len(sounds)
+        return self.play(sounds[self._next_sound_index].id)
+
+    def _list_dir(self, subdir: str) -> list[Path]:
+        """List sound files in a subdirectory."""
+        d = self._sound_dir / subdir
+        if not d.exists():
+            return []
+        return sorted(
+            f for f in d.iterdir()
+            if f.is_file() and f.suffix.lower() in ALLOWED_EXTENSIONS
+        )
+
+    def play_random_from(self, subdir: str) -> PlayResult | None:
+        """Play a random sound from a subdirectory."""
+        files = self._list_dir(subdir)
+        if not files:
+            return None
+        path = random_mod.choice(files)
+        return self.play(path.stem)
+
+    def play_announcement_pair(self) -> PlayResult | None:
+        """Play a random JP announcement, then queue its EN counterpart."""
+        files = self._list_dir("announcements")
+        jp_files = [f for f in files if f.stem.endswith("_jp")]
+        if not jp_files:
+            return None
+
+        jp = random_mod.choice(jp_files)
+        # Find EN counterpart: same name with _en instead of _jp
+        en_stem = jp.stem.rsplit("_jp", 1)[0] + "_en"
+        en_candidates = [f for f in files if f.stem == en_stem]
+
+        if not self._mixer_ok:
+            logger.warning("No audio device — skipping announcement pair")
+            return PlayResult(status="no_audio", sound_id=jp.stem, filename=jp.name)
+
+        jp_sound = self._get_sound(jp)
+        ch = self._pick_effect_channel()
+        ch.play(jp_sound)
+        logger.info("Announcement pair: %s", jp.name)
+
+        # Queue the EN counterpart on the same channel
+        if en_candidates:
+            en = en_candidates[0]
+            en_sound = self._get_sound(en)
+            ch.queue(en_sound)
+            logger.info("Announcement queued: %s", en.name)
+
+        return PlayResult(status="playing", sound_id=jp.stem, filename=jp.name)
 
     def _apply_volume(self) -> None:
         """Apply current volume to all channels."""

@@ -7,11 +7,14 @@ wheels/
 *.egg-info
 .venv/
 
-# Sounds (managed on-device)
-sounds/*.mp3
-sounds/*.wav
-sounds/*.ogg
-!sounds/.gitkeep
+# Sounds — announcements and example eki-melo are tracked;
+# full eki-melo collection and background loops are on-device only
+sounds/eki-melo/*
+!sounds/eki-melo/seseragi.mp3
+!sounds/eki-melo/tetsuwan_atom_a.mp3
+!sounds/eki-melo/water_crown.mp3
+sounds/background/*
+!sounds/background/.gitkeep
 
 # OS
 .DS_Store

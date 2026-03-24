@@ -37,11 +37,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
             gpio_handler = GPIOHandler(
                 config=settings.gpio,
-                on_short_press=audio.play_random,
-                on_long_press=audio.stop,
+                on_random=audio.play_random,
+                on_stop=audio.stop,
+                on_next=audio.play_next,
             )
             gpio_handler.start()
-            logger.info("GPIO handler started (pin %d)", settings.gpio.button_pin)
+            logger.info("GPIO handler started (pins %d/%d/%d)",
+                        settings.gpio.pin_random, settings.gpio.pin_stop, settings.gpio.pin_next)
         except ImportError:
             logger.warning("RPi.GPIO not available — GPIO disabled")
     elif not IS_PI:

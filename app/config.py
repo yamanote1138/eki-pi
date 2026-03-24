@@ -16,17 +16,18 @@ class AudioConfig(BaseModel):
 
 class GPIOConfig(BaseModel):
     enabled: bool = False
-    button_pin: int = 17
-    long_press_seconds: float = 1.5
-    short_press_action: str = "random"  # "random" or "cycle"
+    pin_random: int = 17   # BCM pin for random/play button
+    pin_stop: int = 27     # BCM pin for stop button
+    pin_next: int = 22     # BCM pin for next/cycle button
 
 
 class JMRIEventMapping(BaseModel):
     jmri_type: str  # "sensor" or "turnout"
     jmri_name: str
     jmri_state: str  # "ACTIVE", "INACTIVE", "THROWN", "CLOSED"
-    sound: str
-    loop: bool = False
+    action: str = "play"  # "play", "stop", "random", "next"
+    sound: str = ""       # only used when action=play
+    loop: bool = False    # only used when action=play
 
 
 class JMRIConfig(BaseModel):

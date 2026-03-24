@@ -14,21 +14,30 @@ audio:
   max_volume: 80     # percentage, clamps all volume requests
 
 gpio:
-  enabled: false     # set true when button is wired up
-  button_pin: 17     # BCM numbering
-  long_press_seconds: 1.5
-  short_press_action: random  # "random" or "cycle"
+  enabled: true
+  pin_random: 17     # BCM pin — play random sound
+  pin_stop: 27       # BCM pin — stop all playback
+  pin_next: 22       # BCM pin — play next sound (cycles)
 
 jmri:
-  enabled: false
-  host: jmri.local
-  port: 12080        # JMRI JSON/WebSocket server port
+  enabled: true
+  host: raspi-jmri.local
+  port: 12080
   reconnect_interval: 10
-  event_mappings: []
-  # Example mapping:
-  # event_mappings:
-  #   - jmri_type: sensor
-  #     jmri_name: "IS:AUTO:0001"
-  #     jmri_state: ACTIVE
-  #     sound: horn.wav
-  #     loop: false
+  event_mappings:
+    # Red Button → stop all playback
+    - jmri_type: sensor
+      jmri_name: "MS02.01.57.40.02.66.00.36;02.01.57.40.02.66.00.37"
+      jmri_state: ACTIVE
+      action: stop
+    # Yellow Button → random JP announcement then EN counterpart
+    - jmri_type: sensor
+      jmri_name: "MS02.01.57.40.02.66.00.4E;02.01.57.40.02.66.00.4F"
+      jmri_state: ACTIVE
+      action: announcement_pair
+    # Blue Button → random eki-melo
+    - jmri_type: sensor
+      jmri_name: "MS02.01.57.40.02.66.00.42;02.01.57.40.02.66.00.43"
+      jmri_state: ACTIVE
+      action: random_from
+      sound: eki-melo

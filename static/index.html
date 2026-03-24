@@ -55,7 +55,7 @@
     .controls {
       display: flex;
       gap: 0.75rem;
-      margin-bottom: 1rem;
+      margin-bottom: 0.75rem;
     }
     .controls button {
       flex: 1;
@@ -145,7 +145,8 @@
     .status-bar .dot.playing { background: var(--orange); animation: pulse 1s infinite; }
     @keyframes pulse { 50% { opacity: 0.4; } }
 
-    .sound-list h2 {
+    .sound-section { margin-bottom: 1.5rem; }
+    .sound-section h2 {
       font-size: 0.8rem;
       text-transform: uppercase;
       letter-spacing: 0.08em;
@@ -166,6 +167,8 @@
       transition: all 0.15s;
     }
     .sound-item:hover { border-color: var(--yamanote); box-shadow: 0 1px 6px rgba(46,197,48,0.2); }
+    .sound-item.eki-melo { border-left-color: var(--orange); }
+    .sound-item.eki-melo:hover { border-color: var(--orange); box-shadow: 0 1px 6px rgba(236,112,29,0.2); }
     .sound-name {
       flex: 1;
       font-size: 0.95rem;
@@ -175,6 +178,16 @@
       white-space: nowrap;
     }
     .sound-id { color: var(--text-dim); font-size: 0.8rem; }
+    .lang-badge {
+      font-size: 0.65rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 0.15rem 0.4rem;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .lang-badge.jp { background: rgba(236,112,29,0.15); color: var(--orange); }
+    .lang-badge.en { background: rgba(46,197,48,0.15); color: var(--yamanote); }
     .sound-actions { display: flex; gap: 0.4rem; }
     .sound-actions button {
       padding: 0.35rem 0.7rem;
@@ -216,8 +229,10 @@
   </header>
 
   <div class="controls">
+    <button @click="playAnnouncement">Announcement</button>
+    <button @click="playEkiMelo">Eki-Melo</button>
     <button @click="playRandom">Random</button>
-    <button class="stop-btn" @click="stopAll">Stop All</button>
+    <button class="stop-btn" @click="stopAll">Stop</button>
   </div>
 
   <div class="volume-control">
@@ -232,10 +247,36 @@
     <span>{{ statusText }}</span>
   </div>
 
-  <div class="sound-list">
-    <h2>Sounds ({{ sounds.length }})</h2>
-    <div v-if="sounds.length === 0" class="empty">No sounds found</div>
-    <div v-for="s in sounds" :key="s.id" class="sound-item">
+  <!-- Eki-Melo -->
+  <div v-if="ekiMelo.length" class="sound-section">
+    <h2>Eki-Melo ({{ ekiMelo.length }})</h2>
+    <div v-for="s in ekiMelo" :key="s.id" class="sound-item eki-melo">
+      <span class="sound-name">{{ s.id }}</span>
+      <div class="sound-actions">
+        <button @click="play(s.id)">Play</button>
+        <button @click="toggleLoop(s.id)" :class="{ 'loop-active': looping === s.id }">Loop</button>
+        <button @click="stop(s.id)">Stop</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Announcements -->
+  <div v-if="announcements.length" class="sound-section">
+    <h2>Announcements ({{ announcements.length }})</h2>
+    <div v-for="s in announcements" :key="s.id" class="sound-item">
+      <span class="sound-name">{{ displayName(s) }}</span>
+      <span class="lang-badge" :class="langOf(s)">{{ langOf(s) }}</span>
+      <div class="sound-actions">
+        <button @click="play(s.id)">Play</button>
+        <button @click="stop(s.id)">Stop</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Other sounds -->
+  <div v-if="otherSounds.length" class="sound-section">
+    <h2>Other ({{ otherSounds.length }})</h2>
+    <div v-for="s in otherSounds" :key="s.id" class="sound-item">
       <span class="sound-name">{{ s.filename }}</span>
       <span class="sound-id">{{ s.id }}</span>
       <div class="sound-actions">
@@ -245,6 +286,8 @@
       </div>
     </div>
   </div>
+
+  <div v-if="sounds.length === 0" class="empty">No sounds found</div>
 
   <div class="upload-area"
        :class="{ dragging }"
@@ -258,7 +301,7 @@
 </div>
 
 <script>
-const { createApp, ref, onMounted } = Vue
+const { createApp, ref, computed, onMounted } = Vue
 
 createApp({
   setup() {
@@ -269,6 +312,30 @@ createApp({
     const dragging = ref(false)
     const volume = ref(50)
     const maxVolume = ref(80)
+
+    const ekiMelo = computed(() =>
+      sounds.value.filter(s => s.category === 'eki-melo')
+    )
+    const announcements = computed(() =>
+      sounds.value.filter(s => s.category === 'announcements')
+    )
+    const otherSounds = computed(() => {
+      const ekiIds = new Set(ekiMelo.value.map(s => s.id))
+      const annIds = new Set(announcements.value.map(s => s.id))
+      return sounds.value.filter(s => !ekiIds.has(s.id) && !annIds.has(s.id))
+    })
+
+    function langOf(s) {
+      if (s.id.endsWith('_jp')) return 'jp'
+      if (s.id.endsWith('_en')) return 'en'
+      return ''
+    }
+
+    function displayName(s) {
+      // "announcement_03_jp" → "Announcement 03"
+      const m = s.id.match(/^announcement_(\d+)/)
+      return m ? `Announcement ${m[1]}` : s.id
+    }
 
     const api = (path) => fetch(`/api${path}`)
 
@@ -382,6 +449,30 @@ createApp({
       }
     }
 
+    async function playAnnouncement() {
+      try {
+        const res = await api('/announcement')
+        const data = await res.json()
+        if (res.ok) {
+          setStatus(`Announcement: ${data.filename}`, 'playing')
+        }
+      } catch {
+        setStatus('No announcements available', 'error')
+      }
+    }
+
+    async function playEkiMelo() {
+      try {
+        const res = await api('/eki-melo')
+        const data = await res.json()
+        if (res.ok) {
+          setStatus(`Eki-Melo: ${data.filename}`, 'playing')
+        }
+      } catch {
+        setStatus('No eki-melo available', 'error')
+      }
+    }
+
     async function uploadFile(file) {
       const form = new FormData()
       form.append('file', file)
@@ -413,9 +504,12 @@ createApp({
     onMounted(() => { loadSounds(); loadVolume() })
 
     return {
-      sounds, statusText, statusClass, looping, dragging,
+      sounds, ekiMelo, announcements, otherSounds,
+      statusText, statusClass, looping, dragging,
       volume, maxVolume,
-      play, toggleLoop, stop, stopAll, playRandom,
+      langOf, displayName,
+      play, toggleLoop, stop, stopAll,
+      playRandom, playAnnouncement, playEkiMelo,
       onVolumeInput, onVolumeChange,
       onFileSelect, onDrop
     }

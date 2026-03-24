@@ -36,6 +36,24 @@ def play_random(request: Request):
     return result
 
 
+@router.get("/announcement")
+def play_announcement_pair(request: Request):
+    audio = request.app.state.audio
+    result = audio.play_announcement_pair()
+    if result is None:
+        raise HTTPException(404, detail="No announcement pairs available")
+    return result
+
+
+@router.get("/eki-melo")
+def play_random_eki_melo(request: Request):
+    audio = request.app.state.audio
+    result = audio.play_random_from("eki-melo")
+    if result is None:
+        raise HTTPException(404, detail="No eki-melo sounds available")
+    return result
+
+
 @router.get("/list")
 def list_sounds(request: Request):
     return request.app.state.audio.list_sounds()

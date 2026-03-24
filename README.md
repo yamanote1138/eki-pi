@@ -1,35 +1,114 @@
 # eki-pi
 
-A sound playback service for Raspberry Pi, built for model railway layouts. Plays audio files from a USB speaker via REST API, a physical button, or JMRI layout events.
+A sound playback service for Raspberry Pi, built for model railway layouts. Plays audio files from a USB speaker via REST API, physical GPIO buttons, or JMRI layout events.
 
 ## Features
 
 - **Web UI** — browser-based control panel at `http://raspi-zero.local:8000/`
-- **REST API** — play, stop, loop, random, list, and upload sounds at `/api/`
-- **GPIO button** — short press plays a random sound, long press stops playback
-- **JMRI integration** — trigger sounds from layout sensor/turnout events via WebSocket
+- **REST API** — play, stop, loop, random, list, upload, plus dedicated announcement and eki-melo endpoints
+- **GPIO buttons** — 3 buttons: random, stop, next (cycle through sounds)
+- **JMRI integration** — trigger actions from layout sensor/turnout events via WebSocket
+- **Announcement pairs** — plays a Japanese announcement followed by its English counterpart
 - **Multiple simultaneous sounds** — 8 mixer channels (1 ambient loop + 7 effects)
 - **Runs as a systemd service** — starts on boot, restarts on failure
 
+## Sound Organization
+
+```
+sounds/
+  announcements/           # JP/EN train announcement pairs
+    announcement_01_jp.wav
+    announcement_01_en.wav
+    ...
+  eki-melo/                # Station departure melodies
+    seseragi.mp3
+    tetsuwan_atom_a.mp3
+    water_crown.mp3
+    ...
+  background/              # Ambient loops (station atmosphere, crowd noise, etc.)
+```
+
+Sounds are organized in subdirectories by category. The audio engine scans recursively. A few example sounds are included in the repo; the full collection lives on-device.
+
+### Getting more eki-melo
+
+The [Eki-melo Database](https://eki.weebly.com/yamanote-line.html) has recordings of Yamanote Line station melodies with embedded audio players. These sounds are **not ours** — they are hosted by a third party for reference purposes. To download them for personal use, inspect the page for `<audio>` elements and grab the MP3 URLs, or use a tool like `wget`:
+
+```bash
+# Example: download a single melody
+wget -O sounds/eki-melo/twilight.mp3 \
+  "https://eki.weebly.com/uploads/6/3/8/0/6380497/jr_twilight.mp3"
+```
+
+Drop any `.mp3`, `.wav`, or `.ogg` files into `sounds/eki-melo/` and they'll be picked up automatically.
+
 ## Web UI
 
-Open `http://raspi-zero.local:8000/` in a browser to get a control panel with play/stop/loop/random buttons, a sound list, and drag-and-drop upload.
+Open `http://raspi-zero.local:8000/` in a browser. The control panel groups sounds by category (eki-melo, announcements, other) and provides dedicated buttons:
+
+- **Announcement** — plays a random JP announcement, then queues its EN counterpart
+- **Eki-Melo** — plays a random station melody
+- **Random** — plays any random sound
+- **Stop** — stops all playback
 
 ## API
 
-All API routes are under the `/api` prefix.
+All routes are under `/api`.
 
 | Endpoint | Method | Description |
 |---|---|---|
 | `/api/list` | GET | List all available sounds |
-| `/api/play/{id}` | GET | Play a sound (`/api/play/seseragi`, `/api/play/1`) |
+| `/api/play/{id}` | GET | Play a sound by ID |
 | `/api/play/{id}?loop=true` | GET | Loop a sound on the ambient channel |
 | `/api/stop` | GET | Stop all playback |
 | `/api/stop/{id}` | GET | Stop a specific sound |
 | `/api/random` | GET | Play a random sound |
+| `/api/announcement` | GET | Play a random JP/EN announcement pair |
+| `/api/eki-melo` | GET | Play a random eki-melo |
+| `/api/volume` | GET | Get current volume and max |
+| `/api/volume/{level}` | GET | Set volume (0-100, clamped to max) |
 | `/api/upload` | POST | Upload a sound file (multipart, .wav/.mp3/.ogg, max 50MB) |
 
-Sound IDs match the filename stem — `seseragi.mp3` is `/api/play/seseragi`. Full filenames also work (`/api/play/seseragi.mp3`). Numeric filenames like `1.wav` resolve as `/api/play/1`.
+Sound IDs match the filename stem — `seseragi.mp3` is `/api/play/seseragi`. Full filenames also work.
+
+## GPIO Wiring
+
+Three momentary push buttons wired to GND with internal pull-ups enabled:
+
+| BCM Pin | Physical Pin | Function |
+|---|---|---|
+| GPIO 17 | Pin 11 | Play random sound |
+| GPIO 27 | Pin 13 | Stop all playback |
+| GPIO 22 | Pin 15 | Play next sound (cycles) |
+
+No external resistors needed. Triple-layer debounce: 300ms edge debounce, 50ms confirm delay, 400ms per-button cooldown.
+
+## JMRI Integration
+
+Connects via WebSocket to `ws://{host}:{port}/json/`. Subscribes to individual sensors/turnouts and dispatches actions when state changes match configured mappings. Supports application-level heartbeat to maintain the connection.
+
+Available actions: `play`, `stop`, `random`, `next`, `announcement_pair`, `random_from`.
+
+```yaml
+jmri:
+  enabled: true
+  host: raspi-jmri.local
+  port: 12080
+  event_mappings:
+    - jmri_type: sensor
+      jmri_name: "MS02.01..."
+      jmri_state: ACTIVE
+      action: stop                    # stop all playback
+    - jmri_type: sensor
+      jmri_name: "MS02.01..."
+      jmri_state: ACTIVE
+      action: announcement_pair       # random JP then EN announcement
+    - jmri_type: sensor
+      jmri_name: "MS02.01..."
+      jmri_state: ACTIVE
+      action: random_from
+      sound: eki-melo                 # random from sounds/eki-melo/
+```
 
 ## Requirements
 
@@ -40,9 +119,9 @@ Sound IDs match the filename stem — `seseragi.mp3` is `/api/play/seseragi`. Fu
 
 ### Hardware notes
 
-**Pi Zero W 2 has two micro-USB ports** — one is labelled `PWR IN` (power only), the other `USB` (data). The speaker must be plugged into the **USB data port**. Use a separate power supply on the PWR IN port.
+**Pi Zero W 2 has two micro-USB ports** — one is labelled `PWR IN` (power only), the other `USB` (data). The speaker must be plugged into the **USB data port**.
 
-**The Odseven speaker** identifies as `UACDemoV1.0` over USB (USB Audio Class). It's plug-and-play on Linux — no drivers needed. The setup script auto-detects it and configures ALSA. If you're not getting sound, check that the speaker is on the data port, not a power-only port.
+**The Odseven speaker** identifies as `UACDemoV1.0` over USB (USB Audio Class). Plug-and-play on Linux. The setup script auto-detects it and configures ALSA.
 
 ## Installing on a Pi
 
@@ -64,7 +143,7 @@ rsync -avz --exclude='.git' --exclude='.venv' ./ spitfire@raspi-zero.local:~/eki
 ssh spitfire@raspi-zero.local 'bash -s' < scripts/setup_pi.sh
 ```
 
-This installs system dependencies (`python3-pygame`, `libsdl2-mixer`, `alsa-utils`), installs `uv`, auto-detects the USB speaker and configures it as the default ALSA audio device, and installs + enables the systemd service.
+This installs system dependencies, `uv`, auto-detects the USB speaker and configures ALSA, and installs + enables the systemd service.
 
 ### 4. Deploy and start
 
@@ -72,14 +151,14 @@ This installs system dependencies (`python3-pygame`, `libsdl2-mixer`, `alsa-util
 ./scripts/deploy.sh
 ```
 
-This rsyncs the code (excluding `sounds/`), runs `uv sync` on the Pi, and restarts the service. The service starts automatically on boot.
+Rsyncs code (excluding `sounds/`), runs `uv sync` on the Pi, and restarts the service.
 
 ### 5. Add sounds
 
 Copy audio files to the Pi:
 
 ```bash
-scp mysound.mp3 spitfire@raspi-zero.local:~/eki-pi/sounds/
+scp mysound.mp3 spitfire@raspi-zero.local:~/eki-pi/sounds/eki-melo/
 ```
 
 Or upload via the API:
@@ -92,7 +171,8 @@ curl -F file=@mysound.mp3 http://raspi-zero.local:8000/api/upload
 
 ```bash
 curl http://raspi-zero.local:8000/api/list
-curl http://raspi-zero.local:8000/api/random
+curl http://raspi-zero.local:8000/api/announcement
+curl http://raspi-zero.local:8000/api/eki-melo
 curl http://raspi-zero.local:8000/api/stop
 ```
 
@@ -112,61 +192,11 @@ ssh spitfire@raspi-zero.local 'sudo systemctl restart eki-pi'
 
 # Stop
 ssh spitfire@raspi-zero.local 'sudo systemctl stop eki-pi'
-
-# Disable start-on-boot
-ssh spitfire@raspi-zero.local 'sudo systemctl disable eki-pi'
 ```
-
-## Troubleshooting
-
-**No audio output** — Check `aplay -l` on the Pi. If no USB device is listed, the speaker isn't on the data port. The Pi Zero W 2 only has one USB data port (labelled `USB`), the other is power-only.
-
-**Service starts but `"status": "no_audio"`** — The ALSA default device isn't configured. Re-run `scripts/setup_pi.sh` with the speaker plugged in, then restart the service.
-
-**Speaker not detected** — Some USB hubs have charging-only ports that provide power but no data lines. Make sure you're using a data-capable port.
 
 ## Configuration
 
-All settings live in `config.yaml`:
-
-```yaml
-host: 0.0.0.0
-port: 8000
-sound_dir: ./sounds
-
-audio:
-  frequency: 44100
-  channels: 8          # mixer channels (0=ambient loop, 1-7=effects)
-  buffer: 512
-
-gpio:
-  enabled: false       # set true when a button is wired up
-  button_pin: 17       # BCM pin number
-  long_press_seconds: 1.5
-  short_press_action: random  # "random" or "cycle"
-
-jmri:
-  enabled: false
-  host: jmri.local
-  port: 12080
-  reconnect_interval: 10
-  event_mappings:
-    - jmri_type: sensor
-      jmri_name: "IS:AUTO:0001"
-      jmri_state: ACTIVE
-      sound: horn.wav
-      loop: false
-```
-
-After editing `config.yaml` on the Pi, restart the service:
-
-```bash
-ssh spitfire@raspi-zero.local 'sudo systemctl restart eki-pi'
-```
-
-## GPIO wiring
-
-Wire a momentary push button between **GPIO 17** (BCM) and **GND**. The internal pull-up resistor is enabled, so no external resistor is needed. Short press triggers a random sound; long press (1.5s) stops all playback.
+All settings live in `config.yaml`. After editing on the Pi, restart the service.
 
 ## Local development
 
@@ -177,4 +207,14 @@ uv run python -m app          # uses host/port from config.yaml
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
-GPIO and JMRI modules are automatically skipped on non-Pi hardware.
+GPIO is automatically skipped on non-Pi hardware. JMRI connects if `jmri.enabled` is true and the host is reachable.
+
+## Troubleshooting
+
+**No audio output** — Check `aplay -l` on the Pi. If no USB device is listed, the speaker isn't on the data port.
+
+**Service starts but `"status": "no_audio"`** — The ALSA default device isn't configured. Re-run `scripts/setup_pi.sh` with the speaker plugged in.
+
+**Speaker not detected** — Some USB hubs have charging-only ports. Use a data-capable port.
+
+**JMRI events not triggering** — Ensure `jmri.enabled: true`, sensor names match exactly (including the `MS` prefix and semicolons for LCC sensors), and the JMRI JSON WebSocket server is running on the configured port.

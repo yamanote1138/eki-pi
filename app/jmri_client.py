@@ -10,6 +10,9 @@ from app.config import JMRIConfig
 
 logger = logging.getLogger(__name__)
 
+# Default JMRI heartbeat is 15s; we send a ping at half that interval
+DEFAULT_HEARTBEAT_MS = 15000
+
 
 class JMRIClient:
     def __init__(self, config: JMRIConfig, audio: AudioManager) -> None:
@@ -18,13 +21,15 @@ class JMRIClient:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._ws: websocket.WebSocketApp | None = None
+        self._heartbeat_timer: threading.Timer | None = None
+        self._heartbeat_interval: float = DEFAULT_HEARTBEAT_MS / 1000.0
 
-        # Pre-build lookup: (type, name, state) -> (sound_id, loop)
-        self._event_map: dict[tuple[str, str, str], tuple[str, bool]] = {}
+        # Pre-build lookup: (type, name, state) -> (action, sound_id, loop)
+        self._event_map: dict[tuple[str, str, str], tuple[str, str, bool]] = {}
         for m in config.event_mappings:
             key = (m.jmri_type.lower(), m.jmri_name, m.jmri_state.upper())
-            self._event_map[key] = (m.sound, m.loop)
-            logger.info("JMRI mapping: %s → %s (loop=%s)", key, m.sound, m.loop)
+            self._event_map[key] = (m.action, m.sound, m.loop)
+            logger.info("JMRI mapping: %s → %s %s (loop=%s)", key, m.action, m.sound, m.loop)
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True, name="jmri-client")
@@ -32,7 +37,7 @@ class JMRIClient:
 
     def _run(self) -> None:
         """Main loop: connect, listen, reconnect on failure."""
-        url = f"ws://{self._config.host}:{self._config.port}/json"
+        url = f"ws://{self._config.host}:{self._config.port}/json/"
         backoff = 1
 
         while not self._stop_event.is_set():
@@ -45,9 +50,13 @@ class JMRIClient:
                     on_error=self._on_error,
                     on_close=self._on_close,
                 )
-                self._ws.run_forever(ping_interval=30, ping_timeout=10)
+                # Disable websocket-client's own ping — we handle keepalive
+                # via JMRI's application-level heartbeat protocol instead.
+                self._ws.run_forever()
             except Exception:
                 logger.exception("JMRI WebSocket error")
+
+            self._stop_heartbeat()
 
             if self._stop_event.is_set():
                 break
@@ -58,13 +67,18 @@ class JMRIClient:
 
     def _on_open(self, ws: websocket.WebSocket) -> None:
         logger.info("JMRI connected")
-        # Subscribe to sensors and turnouts
-        types_needed = {m.jmri_type.lower() for m in self._config.event_mappings}
-        for t in types_needed:
-            # JMRI JSON protocol: request list to start receiving updates
-            msg = json.dumps({"type": t, "method": "list"})
+        # Subscribe to each individual sensor/turnout by name.
+        # JMRI JSON protocol: sending {"type":"sensor","data":{"name":"X"}}
+        # registers interest and JMRI will push state changes for that item.
+        subscribed: set[tuple[str, str]] = set()
+        for m in self._config.event_mappings:
+            key = (m.jmri_type.lower(), m.jmri_name)
+            if key in subscribed:
+                continue
+            subscribed.add(key)
+            msg = json.dumps({"type": m.jmri_type.lower(), "data": {"name": m.jmri_name}})
             ws.send(msg)
-            logger.info("Subscribed to JMRI %s updates", t)
+            logger.info("Subscribed to JMRI %s %s", m.jmri_type, m.jmri_name)
 
     def _on_message(self, ws: websocket.WebSocket, message: str) -> None:
         try:
@@ -81,32 +95,93 @@ class JMRIClient:
     def _process_item(self, item: dict) -> None:
         item_type = item.get("type", "").lower()
         item_data = item.get("data", {})
+
+        # Handle JMRI hello — extract heartbeat interval and start keepalive
+        if item_type == "hello":
+            hb_ms = item_data.get("heartbeat", DEFAULT_HEARTBEAT_MS)
+            self._heartbeat_interval = hb_ms / 1000.0
+            logger.info("JMRI heartbeat interval: %.1fs", self._heartbeat_interval)
+            self._start_heartbeat()
+            return
+
+        # Handle JMRI pong (response to our ping) — just ignore
+        if item_type == "pong":
+            return
+
         name = item_data.get("name", "")
         state = str(item_data.get("state", "")).upper()
 
         # Map JMRI numeric states to names
         state = _normalize_state(item_type, state)
 
+        logger.debug("JMRI item: type=%s name=%s state=%s", item_type, name, state)
+
         key = (item_type, name, state)
         mapping = self._event_map.get(key)
         if mapping is None:
             return
 
-        sound_id, loop = mapping
-        logger.info("JMRI event matched: %s → playing %s", key, sound_id)
+        action, sound_id, loop = mapping
+        logger.info("JMRI event matched: %s → %s", key, action)
         try:
-            self._audio.play(sound_id, loop=loop)
+            if action == "stop":
+                self._audio.stop()
+            elif action == "random":
+                self._audio.play_random()
+            elif action == "next":
+                self._audio.play_next()
+            elif action == "announcement_pair":
+                self._audio.play_announcement_pair()
+            elif action == "random_from":
+                self._audio.play_random_from(sound_id)
+            else:
+                self._audio.play(sound_id, loop=loop)
         except Exception:
-            logger.exception("Error playing sound for JMRI event %s", key)
+            logger.exception("Error handling JMRI event %s", key)
+
+    # -- Heartbeat keepalive --------------------------------------------------
+
+    def _start_heartbeat(self) -> None:
+        """Schedule periodic pings to keep the JMRI connection alive."""
+        self._stop_heartbeat()
+        self._schedule_ping()
+
+    def _schedule_ping(self) -> None:
+        # Send ping at half the heartbeat interval to stay well within deadline
+        interval = self._heartbeat_interval / 2.0
+        self._heartbeat_timer = threading.Timer(interval, self._send_ping)
+        self._heartbeat_timer.daemon = True
+        self._heartbeat_timer.start()
+
+    def _send_ping(self) -> None:
+        if self._stop_event.is_set():
+            return
+        try:
+            if self._ws and self._ws.sock and self._ws.sock.connected:
+                self._ws.send(json.dumps({"type": "ping"}))
+                logger.debug("JMRI heartbeat ping sent")
+        except Exception:
+            logger.debug("JMRI heartbeat ping failed")
+            return
+        self._schedule_ping()
+
+    def _stop_heartbeat(self) -> None:
+        if self._heartbeat_timer is not None:
+            self._heartbeat_timer.cancel()
+            self._heartbeat_timer = None
+
+    # -- Lifecycle -------------------------------------------------------------
 
     def _on_error(self, ws: websocket.WebSocket, error: Exception) -> None:
         logger.warning("JMRI WebSocket error: %s", error)
 
     def _on_close(self, ws: websocket.WebSocket, close_status: int | None, close_msg: str | None) -> None:
+        self._stop_heartbeat()
         logger.info("JMRI connection closed (status=%s)", close_status)
 
     def stop(self) -> None:
         self._stop_event.set()
+        self._stop_heartbeat()
         if self._ws is not None:
             self._ws.close()
         if self._thread is not None:
