@@ -1,9 +1,11 @@
 #!/bin/bash
 # First-run setup for eki-pi on Raspberry Pi
-# Usage: ssh pi@raspi-zero.local 'bash -s' < scripts/setup_pi.sh
+# Usage: ssh spitfire@raspi-zero.local 'bash -s' < scripts/setup_pi.sh
 set -euo pipefail
 
-echo "=== eki-pi Pi setup ==="
+APP_DIR="$HOME/eki-pi"
+
+echo "=== eki-pi Pi setup (user: $USER, dir: $APP_DIR) ==="
 
 # System dependencies
 echo "Installing system packages..."
@@ -22,8 +24,7 @@ fi
 
 # Configure USB speaker as default ALSA device
 echo "Configuring ALSA for USB speaker..."
-# Find the USB audio card number
-USB_CARD=$(aplay -l 2>/dev/null | grep -i usb | head -1 | sed 's/card \([0-9]*\):.*/\1/')
+USB_CARD=$(aplay -l 2>/dev/null | grep -i usb | head -1 | sed 's/card \([0-9]*\):.*/\1/' || true)
 if [ -n "$USB_CARD" ]; then
     cat > "$HOME/.asoundrc" << ALSA
 defaults.pcm.card ${USB_CARD}
@@ -35,11 +36,30 @@ else
 fi
 
 # Create project directory and sounds folder
-mkdir -p /home/pi/eki-pi/sounds
+mkdir -p "$APP_DIR/sounds"
 
-# Install systemd service
+# Generate systemd service for this user
+cat > /tmp/eki-pi.service << SVC
+[Unit]
+Description=eki-pi Model Railway Sound Service
+After=network.target sound.target
+
+[Service]
+Type=simple
+User=$USER
+WorkingDirectory=$APP_DIR
+ExecStart=$HOME/.local/bin/uv run python -m app
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
+SVC
+
 echo "Installing systemd service..."
-sudo cp /home/pi/eki-pi/eki-pi.service /etc/systemd/system/
+sudo cp /tmp/eki-pi.service /etc/systemd/system/
+rm /tmp/eki-pi.service
 sudo systemctl daemon-reload
 sudo systemctl enable eki-pi
 

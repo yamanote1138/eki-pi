@@ -34,31 +34,37 @@ Sound IDs match the filename stem — `seseragi.mp3` is `/api/play/seseragi`. Fu
 ## Requirements
 
 - Raspberry Pi Zero W 2 (or any Pi with network and USB)
-- USB speaker
+- USB audio speaker (tested with [Odseven Mini External USB Stereo Speaker](https://www.adafruit.com/product/3369))
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) package manager
+
+### Hardware notes
+
+**Pi Zero W 2 has two micro-USB ports** — one is labelled `PWR IN` (power only), the other `USB` (data). The speaker must be plugged into the **USB data port**. Use a separate power supply on the PWR IN port.
+
+**The Odseven speaker** identifies as `UACDemoV1.0` over USB (USB Audio Class). It's plug-and-play on Linux — no drivers needed. The setup script auto-detects it and configures ALSA. If you're not getting sound, check that the speaker is on the data port, not a power-only port.
 
 ## Installing on a Pi
 
 ### 1. Prepare the Pi
 
-Flash Raspberry Pi OS Lite, enable SSH, connect to your network. Make sure the USB speaker is plugged in.
+Flash Raspberry Pi OS Lite, enable SSH, connect to your network. Plug the USB speaker into the **USB data port** (not the PWR IN port).
 
 ### 2. Clone or copy the project
 
 From your dev machine:
 
 ```bash
-rsync -avz --exclude='.git' --exclude='.venv' ./ pi@raspi-zero.local:/home/pi/eki-pi/
+rsync -avz --exclude='.git' --exclude='.venv' ./ spitfire@raspi-zero.local:~/eki-pi/
 ```
 
 ### 3. Run the setup script
 
 ```bash
-ssh pi@raspi-zero.local 'bash -s' < scripts/setup_pi.sh
+ssh spitfire@raspi-zero.local 'bash -s' < scripts/setup_pi.sh
 ```
 
-This installs system dependencies (`python3-pygame`, `libsdl2-mixer`, `alsa-utils`), installs `uv`, configures the USB speaker as the default ALSA audio device, and installs the systemd service.
+This installs system dependencies (`python3-pygame`, `libsdl2-mixer`, `alsa-utils`), installs `uv`, auto-detects the USB speaker and configures it as the default ALSA audio device, and installs + enables the systemd service.
 
 ### 4. Deploy and start
 
@@ -66,16 +72,14 @@ This installs system dependencies (`python3-pygame`, `libsdl2-mixer`, `alsa-util
 ./scripts/deploy.sh
 ```
 
-This rsyncs the code (excluding `sounds/`), runs `uv sync` on the Pi, and restarts the service.
-
-The service is now running and will start automatically on boot.
+This rsyncs the code (excluding `sounds/`), runs `uv sync` on the Pi, and restarts the service. The service starts automatically on boot.
 
 ### 5. Add sounds
 
 Copy audio files to the Pi:
 
 ```bash
-scp mysound.mp3 pi@raspi-zero.local:/home/pi/eki-pi/sounds/
+scp mysound.mp3 spitfire@raspi-zero.local:~/eki-pi/sounds/
 ```
 
 Or upload via the API:
@@ -92,24 +96,34 @@ curl http://raspi-zero.local:8000/api/random
 curl http://raspi-zero.local:8000/api/stop
 ```
 
+Or open `http://raspi-zero.local:8000/` in a browser.
+
 ## Managing the service
 
 ```bash
 # Check status
-ssh pi@raspi-zero.local 'sudo systemctl status eki-pi'
+ssh spitfire@raspi-zero.local 'sudo systemctl status eki-pi'
 
 # View logs (follow)
-ssh pi@raspi-zero.local 'journalctl -u eki-pi -f'
+ssh spitfire@raspi-zero.local 'journalctl -u eki-pi -f'
 
 # Restart
-ssh pi@raspi-zero.local 'sudo systemctl restart eki-pi'
+ssh spitfire@raspi-zero.local 'sudo systemctl restart eki-pi'
 
 # Stop
-ssh pi@raspi-zero.local 'sudo systemctl stop eki-pi'
+ssh spitfire@raspi-zero.local 'sudo systemctl stop eki-pi'
 
 # Disable start-on-boot
-ssh pi@raspi-zero.local 'sudo systemctl disable eki-pi'
+ssh spitfire@raspi-zero.local 'sudo systemctl disable eki-pi'
 ```
+
+## Troubleshooting
+
+**No audio output** — Check `aplay -l` on the Pi. If no USB device is listed, the speaker isn't on the data port. The Pi Zero W 2 only has one USB data port (labelled `USB`), the other is power-only.
+
+**Service starts but `"status": "no_audio"`** — The ALSA default device isn't configured. Re-run `scripts/setup_pi.sh` with the speaker plugged in, then restart the service.
+
+**Speaker not detected** — Some USB hubs have charging-only ports that provide power but no data lines. Make sure you're using a data-capable port.
 
 ## Configuration
 
@@ -147,7 +161,7 @@ jmri:
 After editing `config.yaml` on the Pi, restart the service:
 
 ```bash
-ssh pi@raspi-zero.local 'sudo systemctl restart eki-pi'
+ssh spitfire@raspi-zero.local 'sudo systemctl restart eki-pi'
 ```
 
 ## GPIO wiring

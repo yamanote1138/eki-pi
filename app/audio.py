@@ -34,19 +34,29 @@ class AudioManager:
         self._config = config
         self._sounds: dict[str, pygame.mixer.Sound] = {}
         self._next_effect_channel = EFFECT_CHANNEL_START
+        self._mixer_ok = False
+        self._volume = min(config.default_volume, config.max_volume)
+        self._max_volume = config.max_volume
 
-        pygame.mixer.init(
-            frequency=config.frequency,
-            channels=2,  # stereo
-            buffer=config.buffer,
-        )
-        pygame.mixer.set_num_channels(config.channels)
-        logger.info(
-            "Audio initialised: %dHz, %d channels, buffer %d",
-            config.frequency,
-            config.channels,
-            config.buffer,
-        )
+        try:
+            pygame.mixer.init(
+                frequency=config.frequency,
+                channels=2,  # stereo
+                buffer=config.buffer,
+            )
+            pygame.mixer.set_num_channels(config.channels)
+            self._mixer_ok = True
+            self._apply_volume()
+            logger.info(
+                "Audio initialised: %dHz, %d channels, buffer %d, volume %d%% (max %d%%)",
+                config.frequency,
+                config.channels,
+                config.buffer,
+                self._volume,
+                self._max_volume,
+            )
+        except pygame.error as e:
+            logger.warning("Audio device unavailable: %s — running without audio", e)
 
     def _scan_sounds(self) -> dict[str, Path]:
         """Scan sound directory and build ID-to-path index."""
@@ -116,6 +126,10 @@ class AudioManager:
         if path is None:
             return None
 
+        if not self._mixer_ok:
+            logger.warning("No audio device — skipping playback of %s", path.name)
+            return PlayResult(status="no_audio", sound_id=sound_id, filename=path.name)
+
         sound = self._get_sound(path)
 
         if loop:
@@ -125,12 +139,15 @@ class AudioManager:
         else:
             ch = self._pick_effect_channel()
             ch.play(sound)
-            logger.info("Playing: %s (channel %d)", path.name, ch.get_sound() and ch.get_sound is not None)
+            logger.info("Playing: %s", path.name)
 
         return PlayResult(status="playing", sound_id=sound_id, filename=path.name)
 
     def stop(self, sound_id: str | None = None) -> None:
         """Stop playback. If sound_id given, stop that sound only. Otherwise stop all."""
+        if not self._mixer_ok:
+            return
+
         if sound_id is None:
             pygame.mixer.stop()
             logger.info("Stopped all playback")
@@ -155,10 +172,33 @@ class AudioManager:
         choice = random_mod.choice(sounds)
         return self.play(choice.id)
 
+    def _apply_volume(self) -> None:
+        """Apply current volume to all channels."""
+        vol = self._volume / 100.0
+        for i in range(self._config.channels):
+            pygame.mixer.Channel(i).set_volume(vol)
+
+    def get_volume(self) -> int:
+        """Return current volume as percentage."""
+        return self._volume
+
+    def get_max_volume(self) -> int:
+        """Return max volume as percentage."""
+        return self._max_volume
+
+    def set_volume(self, level: int) -> int:
+        """Set volume (0-100), clamped to max. Returns actual volume set."""
+        self._volume = max(0, min(level, self._max_volume))
+        if self._mixer_ok:
+            self._apply_volume()
+        logger.info("Volume set to %d%%", self._volume)
+        return self._volume
+
     def cleanup(self) -> None:
         """Stop everything and quit the mixer."""
-        pygame.mixer.stop()
-        pygame.mixer.quit()
+        if self._mixer_ok:
+            pygame.mixer.stop()
+            pygame.mixer.quit()
         logger.info("Audio cleaned up")
 
     def invalidate_cache(self) -> None:

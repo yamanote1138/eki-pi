@@ -3,8 +3,9 @@
 # Usage: ./scripts/deploy.sh [user@host]
 set -euo pipefail
 
-PI_HOST="${1:-pi@raspi-zero.local}"
-PI_PATH="/home/pi/eki-pi"
+PI_HOST="${1:-spitfire@raspi-zero.local}"
+PI_USER="${PI_HOST%%@*}"
+PI_PATH="/home/${PI_USER}/eki-pi"
 
 echo "=== Deploying to ${PI_HOST}:${PI_PATH} ==="
 
@@ -28,4 +29,4 @@ ssh "${PI_HOST}" "sudo systemctl restart eki-pi"
 echo "=== Deploy complete ==="
 echo "Status: ssh ${PI_HOST} 'sudo systemctl status eki-pi'"
 echo "Logs:   ssh ${PI_HOST} 'journalctl -u eki-pi -f'"
-echo "Test:   curl http://raspi-zero.local:8000/list"
+echo "Test:   curl http://raspi-zero.local:8000/api/list"

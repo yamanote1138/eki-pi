@@ -10,6 +10,8 @@ class AudioConfig(BaseModel):
     frequency: int = 44100
     channels: int = 8
     buffer: int = 512
+    default_volume: int = 50   # percentage, applied at startup
+    max_volume: int = 80       # percentage, clamps all volume requests
 
 
 class GPIOConfig(BaseModel):

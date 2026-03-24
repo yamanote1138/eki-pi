@@ -7,15 +7,16 @@
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
   <style>
     :root {
-      --bg: #1a1a2e;
-      --surface: #16213e;
-      --border: #0f3460;
-      --accent: #e94560;
-      --accent-hover: #ff6b81;
-      --text: #eee;
-      --text-dim: #8892a4;
-      --success: #2ecc71;
-      --warning: #f39c12;
+      --bg: #2a2a2a;
+      --surface: #363636;
+      --border: #4a4a4a;
+      --yamanote: #2ec530;
+      --yamanote-dark: #26a82a;
+      --orange: #ec701d;
+      --black: #090808;
+      --text: #f4e5e5;
+      --text-dim: #999;
+      --error: #e74c3c;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -28,32 +29,98 @@
 
     header {
       text-align: center;
-      margin-bottom: 2rem;
+      margin-bottom: 1.5rem;
       padding-bottom: 1rem;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 3px solid var(--yamanote);
     }
-    header h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: 0.05em; }
-    header p { color: var(--text-dim); font-size: 0.85rem; margin-top: 0.25rem; }
+    header h1 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--text);
+    }
+    header .line-badge {
+      display: inline-block;
+      background: var(--yamanote);
+      color: #fff;
+      font-size: 0.7rem;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding: 0.2rem 0.6rem;
+      border-radius: 10px;
+      margin-top: 0.35rem;
+    }
 
     .controls {
       display: flex;
       gap: 0.75rem;
-      margin-bottom: 1.5rem;
+      margin-bottom: 1rem;
     }
     .controls button {
       flex: 1;
       padding: 0.75rem 1rem;
-      border: 1px solid var(--border);
+      border: 2px solid var(--yamanote);
       border-radius: 8px;
       background: var(--surface);
-      color: var(--text);
+      color: var(--yamanote-dark);
       font-size: 0.95rem;
+      font-weight: 600;
       cursor: pointer;
       transition: all 0.15s;
     }
-    .controls button:hover { border-color: var(--accent); color: var(--accent); }
+    .controls button:hover { background: var(--yamanote); color: #fff; }
     .controls button:active { transform: scale(0.97); }
-    .controls .stop-btn:hover { border-color: var(--accent); background: var(--accent); color: #fff; }
+    .controls .stop-btn { border-color: var(--orange); color: var(--orange); }
+    .controls .stop-btn:hover { background: var(--orange); color: #fff; }
+
+    .volume-control {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.6rem 1rem;
+      margin-bottom: 1rem;
+    }
+    .volume-control label {
+      font-size: 0.8rem;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .volume-control input[type="range"] {
+      flex: 1;
+      height: 6px;
+      -webkit-appearance: none;
+      appearance: none;
+      background: var(--border);
+      border-radius: 3px;
+      outline: none;
+    }
+    .volume-control input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 18px; height: 18px;
+      border-radius: 50%;
+      background: var(--yamanote);
+      border: 2px solid #fff;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+      cursor: pointer;
+    }
+    .volume-control .vol-value {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--text);
+      min-width: 3ch;
+      text-align: right;
+    }
+    .volume-control .vol-max {
+      font-size: 0.7rem;
+      color: var(--text-dim);
+    }
 
     .status-bar {
       background: var(--surface);
@@ -71,18 +138,19 @@
     .status-bar .dot {
       width: 8px; height: 8px;
       border-radius: 50%;
-      background: var(--success);
+      background: var(--yamanote);
       flex-shrink: 0;
     }
-    .status-bar .dot.error { background: var(--accent); }
-    .status-bar .dot.playing { background: var(--warning); animation: pulse 1s infinite; }
+    .status-bar .dot.error { background: var(--error); }
+    .status-bar .dot.playing { background: var(--orange); animation: pulse 1s infinite; }
     @keyframes pulse { 50% { opacity: 0.4; } }
 
     .sound-list h2 {
-      font-size: 0.85rem;
+      font-size: 0.8rem;
       text-transform: uppercase;
       letter-spacing: 0.08em;
       color: var(--text-dim);
+      font-weight: 600;
       margin-bottom: 0.75rem;
     }
     .sound-item {
@@ -92,14 +160,16 @@
       padding: 0.65rem 0.85rem;
       background: var(--surface);
       border: 1px solid var(--border);
+      border-left: 3px solid var(--yamanote);
       border-radius: 8px;
       margin-bottom: 0.5rem;
-      transition: border-color 0.15s;
+      transition: all 0.15s;
     }
-    .sound-item:hover { border-color: var(--accent); }
+    .sound-item:hover { border-color: var(--yamanote); box-shadow: 0 1px 6px rgba(46,197,48,0.2); }
     .sound-name {
       flex: 1;
       font-size: 0.95rem;
+      font-weight: 500;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -113,11 +183,12 @@
       background: transparent;
       color: var(--text-dim);
       font-size: 0.8rem;
+      font-weight: 500;
       cursor: pointer;
       transition: all 0.15s;
     }
-    .sound-actions button:hover { color: var(--text); border-color: var(--accent); }
-    .sound-actions .loop-active { border-color: var(--warning); color: var(--warning); }
+    .sound-actions button:hover { color: #fff; background: var(--yamanote); border-color: var(--yamanote); }
+    .sound-actions .loop-active { border-color: var(--orange); color: var(--orange); background: rgba(236,112,29,0.08); }
 
     .upload-area {
       margin-top: 1.5rem;
@@ -128,10 +199,10 @@
       color: var(--text-dim);
       font-size: 0.85rem;
       cursor: pointer;
-      transition: border-color 0.15s;
+      transition: all 0.15s;
     }
-    .upload-area:hover { border-color: var(--accent); }
-    .upload-area.dragging { border-color: var(--accent); background: rgba(233,69,96,0.05); }
+    .upload-area:hover { border-color: var(--yamanote); color: var(--yamanote); }
+    .upload-area.dragging { border-color: var(--yamanote); background: rgba(46,197,48,0.05); }
     .upload-area input { display: none; }
 
     .empty { text-align: center; color: var(--text-dim); padding: 2rem 0; font-size: 0.9rem; }
@@ -141,12 +212,19 @@
 <div id="app">
   <header>
     <h1>eki-pi</h1>
-    <p>model railway sound service</p>
+    <span class="line-badge">model railway sound service</span>
   </header>
 
   <div class="controls">
     <button @click="playRandom">Random</button>
     <button class="stop-btn" @click="stopAll">Stop All</button>
+  </div>
+
+  <div class="volume-control">
+    <label>Vol</label>
+    <input type="range" min="0" :max="maxVolume" :value="volume" @input="onVolumeInput" @change="onVolumeChange">
+    <span class="vol-value">{{ volume }}</span>
+    <span class="vol-max">/ {{ maxVolume }}</span>
   </div>
 
   <div class="status-bar">
@@ -189,6 +267,8 @@ createApp({
     const statusClass = ref('')
     const looping = ref(null)
     const dragging = ref(false)
+    const volume = ref(50)
+    const maxVolume = ref(80)
 
     const api = (path) => fetch(`/api${path}`)
 
@@ -198,6 +278,35 @@ createApp({
       if (cls !== 'playing') {
         setTimeout(() => { statusText.value = 'Ready'; statusClass.value = '' }, duration)
       }
+    }
+
+    let volumeTimeout = null
+
+    async function loadVolume() {
+      try {
+        const res = await api('/volume')
+        const data = await res.json()
+        volume.value = data.volume
+        maxVolume.value = data.max_volume
+      } catch { /* use defaults */ }
+    }
+
+    function onVolumeInput(e) {
+      volume.value = parseInt(e.target.value)
+    }
+
+    function onVolumeChange(e) {
+      const level = parseInt(e.target.value)
+      clearTimeout(volumeTimeout)
+      volumeTimeout = setTimeout(async () => {
+        try {
+          const res = await api(`/volume/${level}`)
+          const data = await res.json()
+          volume.value = data.volume
+        } catch {
+          setStatus('Volume change failed', 'error')
+        }
+      }, 50)
     }
 
     async function loadSounds() {
@@ -301,11 +410,13 @@ createApp({
       if (file) uploadFile(file)
     }
 
-    onMounted(loadSounds)
+    onMounted(() => { loadSounds(); loadVolume() })
 
     return {
       sounds, statusText, statusClass, looping, dragging,
+      volume, maxVolume,
       play, toggleLoop, stop, stopAll, playRandom,
+      onVolumeInput, onVolumeChange,
       onFileSelect, onDrop
     }
   }

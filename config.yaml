@@ -10,6 +10,8 @@ audio:
   frequency: 44100
   channels: 8        # pygame mixer channels (0=ambient, 1-7=effects)
   buffer: 512        # lower = less latency, higher = less CPU
+  default_volume: 50 # percentage at startup
+  max_volume: 80     # percentage, clamps all volume requests
 
 gpio:
   enabled: false     # set true when button is wired up

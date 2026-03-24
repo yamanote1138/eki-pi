@@ -39,3 +39,18 @@ def play_random(request: Request):
 @router.get("/list")
 def list_sounds(request: Request):
     return request.app.state.audio.list_sounds()
+
+
+@router.get("/volume")
+def get_volume(request: Request):
+    audio = request.app.state.audio
+    return {"volume": audio.get_volume(), "max_volume": audio.get_max_volume()}
+
+
+@router.get("/volume/{level}")
+def set_volume(request: Request, level: int):
+    audio = request.app.state.audio
+    if level < 0 or level > 100:
+        raise HTTPException(400, detail="Volume must be 0-100")
+    actual = audio.set_volume(level)
+    return {"volume": actual, "max_volume": audio.get_max_volume()}
