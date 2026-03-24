@@ -1,5 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from app import actions
+
 router = APIRouter()
 
 
@@ -30,7 +32,7 @@ def stop_sound(request: Request, sound_id: str):
 @router.get("/random")
 def play_random(request: Request):
     audio = request.app.state.audio
-    result = audio.play_random()
+    result = actions.play_random(audio)
     if result is None:
         raise HTTPException(404, detail="No sounds available")
     return result
@@ -39,7 +41,7 @@ def play_random(request: Request):
 @router.get("/announcement")
 def play_announcement_pair(request: Request):
     audio = request.app.state.audio
-    result = audio.play_announcement_pair()
+    result = actions.play_announcement_pair(audio)
     if result is None:
         raise HTTPException(404, detail="No announcement pairs available")
     return result
@@ -48,7 +50,7 @@ def play_announcement_pair(request: Request):
 @router.get("/eki-melo")
 def play_random_eki_melo(request: Request):
     audio = request.app.state.audio
-    result = audio.play_random_from("eki-melo")
+    result = actions.play_random_from(audio, "eki-melo")
     if result is None:
         raise HTTPException(404, detail="No eki-melo sounds available")
     return result
@@ -60,15 +62,14 @@ def list_sounds(request: Request):
 
 
 @router.get("/volume")
-def get_volume(request: Request):
-    audio = request.app.state.audio
-    return {"volume": audio.get_volume(), "max_volume": audio.get_max_volume()}
+def get_volumes(request: Request):
+    return request.app.state.audio.get_volumes()
 
 
-@router.get("/volume/{level}")
-def set_volume(request: Request, level: int):
+@router.get("/volume/{category}/{level}")
+def set_volume(request: Request, category: str, level: int):
     audio = request.app.state.audio
     if level < 0 or level > 100:
         raise HTTPException(400, detail="Volume must be 0-100")
-    actual = audio.set_volume(level)
-    return {"volume": actual, "max_volume": audio.get_max_volume()}
+    actual = audio.set_volume(category, level)
+    return audio.get_volumes()

@@ -3,30 +3,33 @@ from typing import Any
 
 import yaml
 from pydantic import BaseModel
-from pydantic_settings import BaseSettings
+
+CATEGORIES = ("eki-melo", "announcements", "background")
+ALLOWED_EXTENSIONS = {".wav", ".mp3", ".ogg"}
 
 
 class AudioConfig(BaseModel):
     frequency: int = 44100
     channels: int = 8
     buffer: int = 512
-    default_volume: int = 50   # percentage, applied at startup
+    default_volume: int = 50   # percentage, default for eki-melo and announcements
     max_volume: int = 80       # percentage, clamps all volume requests
+    background_volume: int = 30  # percentage, default for background loops
 
 
 class GPIOConfig(BaseModel):
     enabled: bool = False
-    pin_random: int = 17   # BCM pin for random/play button
-    pin_stop: int = 27     # BCM pin for stop button
-    pin_next: int = 22     # BCM pin for next/cycle button
+    pin_top: int = 22      # BCM pin 22 — top button (yellow: announcement pair)
+    pin_middle: int = 27   # BCM pin 27 — middle button (blue: eki-melo)
+    pin_bottom: int = 17   # BCM pin 17 — bottom button (red: stop/bg)
 
 
 class JMRIEventMapping(BaseModel):
     jmri_type: str  # "sensor" or "turnout"
     jmri_name: str
     jmri_state: str  # "ACTIVE", "INACTIVE", "THROWN", "CLOSED"
-    action: str = "play"  # "play", "stop", "random", "next"
-    sound: str = ""       # only used when action=play
+    action: str = "play"  # play, stop, random, next, announcement_pair, random_from, stop_or_background
+    sound: str = ""       # used when action=play or action=random_from
     loop: bool = False    # only used when action=play
 
 
@@ -38,7 +41,7 @@ class JMRIConfig(BaseModel):
     event_mappings: list[JMRIEventMapping] = []
 
 
-class Settings(BaseSettings):
+class Settings(BaseModel):
     sound_dir: Path = Path("./sounds")
     host: str = "0.0.0.0"
     port: int = 8000

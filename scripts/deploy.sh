@@ -14,8 +14,7 @@ rsync -avz --delete \
     --exclude='__pycache__' \
     --exclude='*.pyc' \
     --exclude='.venv' \
-    --exclude='sounds/*' \
-    --exclude='!sounds/.gitkeep' \
+    --exclude='.claude' \
     ./ "${PI_HOST}:${PI_PATH}/"
 
 echo "=== Syncing dependencies ==="

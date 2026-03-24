@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app import actions
 from app.audio import AudioManager
 from app.config import load_settings
 
@@ -35,15 +36,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             from app.gpio_handler import GPIOHandler
 
+            gpio = settings.gpio
             gpio_handler = GPIOHandler(
-                config=settings.gpio,
-                on_random=audio.play_random,
-                on_stop=audio.stop,
-                on_next=audio.play_next,
+                config=gpio,
+                actions={
+                    gpio.pin_top: ("announcement", lambda: actions.play_announcement_pair(audio)),
+                    gpio.pin_middle: ("eki-melo", lambda: actions.play_random_from(audio, "eki-melo")),
+                    gpio.pin_bottom: ("stop/bg", lambda: actions.stop_or_background(audio)),
+                },
             )
             gpio_handler.start()
             logger.info("GPIO handler started (pins %d/%d/%d)",
-                        settings.gpio.pin_random, settings.gpio.pin_stop, settings.gpio.pin_next)
+                        gpio.pin_top, gpio.pin_middle, gpio.pin_bottom)
         except ImportError:
             logger.warning("RPi.GPIO not available — GPIO disabled")
     elif not IS_PI:

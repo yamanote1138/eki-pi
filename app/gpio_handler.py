@@ -8,33 +8,26 @@ from app.config import GPIOConfig
 
 logger = logging.getLogger(__name__)
 
-DEBOUNCE_MS = 300
-CONFIRM_DELAY = 0.05  # 50ms — re-read pin after this to confirm real press
-COOLDOWN = 0.4        # seconds between accepted presses per button
+DEBOUNCE_MS = 150
+CONFIRM_DELAY = 0.02  # 20ms — re-read pin after this to confirm real press
+COOLDOWN = 0.25       # seconds between accepted presses per button
 
 
 class GPIOHandler:
     def __init__(
         self,
         config: GPIOConfig,
-        on_random: Callable[[], None],
-        on_stop: Callable[[], None],
-        on_next: Callable[[], None],
+        actions: dict[int, tuple[str, Callable[[], None]]],
     ) -> None:
-        self._config = config
-        self._callbacks: dict[int, tuple[str, Callable[[], None]]] = {
-            config.pin_random: ("random", on_random),
-            config.pin_stop: ("stop", on_stop),
-            config.pin_next: ("next", on_next),
-        }
+        self._actions = actions  # pin -> (name, callback)
         self._last_trigger: dict[int, float] = {}
 
         GPIO.setmode(GPIO.BCM)
-        for pin in self._callbacks:
+        for pin in self._actions:
             GPIO.setup(pin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
 
     def start(self) -> None:
-        for pin, (name, _) in self._callbacks.items():
+        for pin, (name, _) in self._actions.items():
             GPIO.add_event_detect(
                 pin,
                 GPIO.FALLING,
@@ -56,7 +49,7 @@ class GPIOHandler:
             return
         self._last_trigger[channel] = now
 
-        name, callback = self._callbacks[channel]
+        name, callback = self._actions[channel]
         logger.info("Button press: %s (pin %d)", name, channel)
         try:
             callback()
@@ -64,10 +57,10 @@ class GPIOHandler:
             logger.exception("Error in %s button handler", name)
 
     def stop(self) -> None:
-        for pin in self._callbacks:
+        for pin in self._actions:
             try:
                 GPIO.remove_event_detect(pin)
             except Exception:
                 pass
-        GPIO.cleanup(list(self._callbacks.keys()))
+        GPIO.cleanup(list(self._actions.keys()))
         logger.info("GPIO cleaned up")

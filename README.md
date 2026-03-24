@@ -6,7 +6,7 @@ A sound playback service for Raspberry Pi, built for model railway layouts. Play
 
 - **Web UI** — browser-based control panel at `http://raspi-zero.local:8000/`
 - **REST API** — play, stop, loop, random, list, upload, plus dedicated announcement and eki-melo endpoints
-- **GPIO buttons** — 3 buttons: random, stop, next (cycle through sounds)
+- **GPIO buttons** — 3 buttons: announcement pair (yellow), random eki-melo (blue), stop/background toggle (red)
 - **JMRI integration** — trigger actions from layout sensor/turnout events via WebSocket
 - **Announcement pairs** — plays a Japanese announcement followed by its English counterpart
 - **Multiple simultaneous sounds** — 8 mixer channels (1 ambient loop + 7 effects)
@@ -65,9 +65,10 @@ All routes are under `/api`.
 | `/api/random` | GET | Play a random sound |
 | `/api/announcement` | GET | Play a random JP/EN announcement pair |
 | `/api/eki-melo` | GET | Play a random eki-melo |
-| `/api/volume` | GET | Get current volume and max |
-| `/api/volume/{level}` | GET | Set volume (0-100, clamped to max) |
+| `/api/volume` | GET | Get all category volumes and max |
+| `/api/volume/{category}/{level}` | GET | Set volume for a category (0-100, clamped to max) |
 | `/api/upload` | POST | Upload a sound file (multipart, .wav/.mp3/.ogg, max 50MB) |
+| `/api/upload?category=eki-melo` | POST | Upload to a specific category subdirectory |
 
 Sound IDs match the filename stem — `seseragi.mp3` is `/api/play/seseragi`. Full filenames also work.
 
@@ -75,19 +76,19 @@ Sound IDs match the filename stem — `seseragi.mp3` is `/api/play/seseragi`. Fu
 
 Three momentary push buttons wired to GND with internal pull-ups enabled:
 
-| BCM Pin | Physical Pin | Function |
-|---|---|---|
-| GPIO 17 | Pin 11 | Play random sound |
-| GPIO 27 | Pin 13 | Stop all playback |
-| GPIO 22 | Pin 15 | Play next sound (cycles) |
+| BCM Pin | Physical Pin | Color | Function |
+|---|---|---|---|
+| GPIO 22 | Pin 15 | Yellow | Random JP/EN announcement pair |
+| GPIO 27 | Pin 13 | Blue | Random eki-melo |
+| GPIO 17 | Pin 11 | Red | Stop all (or start background loop if silent) |
 
-No external resistors needed. Triple-layer debounce: 300ms edge debounce, 50ms confirm delay, 400ms per-button cooldown.
+No external resistors needed. Triple-layer debounce: 150ms edge debounce, 20ms confirm delay, 250ms per-button cooldown.
 
 ## JMRI Integration
 
 Connects via WebSocket to `ws://{host}:{port}/json/`. Subscribes to individual sensors/turnouts and dispatches actions when state changes match configured mappings. Supports application-level heartbeat to maintain the connection.
 
-Available actions: `play`, `stop`, `random`, `next`, `announcement_pair`, `random_from`.
+Available actions: `play`, `stop`, `random`, `next`, `announcement_pair`, `random_from`, `stop_or_background`.
 
 ```yaml
 jmri:
@@ -151,7 +152,7 @@ This installs system dependencies, `uv`, auto-detects the USB speaker and config
 ./scripts/deploy.sh
 ```
 
-Rsyncs code (excluding `sounds/`), runs `uv sync` on the Pi, and restarts the service.
+Rsyncs code and sounds to the Pi, runs `uv sync`, and restarts the service.
 
 ### 5. Add sounds
 
@@ -211,9 +212,9 @@ GPIO is automatically skipped on non-Pi hardware. JMRI connects if `jmri.enabled
 
 ## Troubleshooting
 
-**No audio output** — Check `aplay -l` on the Pi. If no USB device is listed, the speaker isn't on the data port.
+**No audio output** — Check `aplay -l` on the Pi. If no USB device is listed, the speaker isn't on the data port. The app auto-detects USB speakers via `aplay -l` and sets `SDL_AUDIODRIVER`/`AUDIODEV` accordingly, so `.asoundrc` is not strictly required.
 
-**Service starts but `"status": "no_audio"`** — The ALSA default device isn't configured. Re-run `scripts/setup_pi.sh` with the speaker plugged in.
+**Service starts but `"status": "no_audio"`** — The USB speaker wasn't detected at startup. Ensure it's plugged into the data port and restart the service.
 
 **Speaker not detected** — Some USB hubs have charging-only ports. Use a data-capable port.
 

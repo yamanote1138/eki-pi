@@ -1,15 +1,35 @@
 import logging
-import random as random_mod
+import os
+import subprocess
 from pathlib import Path
 
 import pygame
 from pydantic import BaseModel
 
-from app.config import AudioConfig
+from app.config import ALLOWED_EXTENSIONS, AudioConfig
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXTENSIONS = {".wav", ".mp3", ".ogg"}
+
+def _detect_usb_speaker() -> str | None:
+    """Auto-detect USB audio device card number via aplay -l.
+
+    Returns ALSA device string like 'hw:1,0', or None if not found.
+    This lets pygame use the USB speaker without depending on .asoundrc.
+    """
+    try:
+        out = subprocess.run(
+            ["aplay", "-l"], capture_output=True, text=True, timeout=5,
+        ).stdout
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    for line in out.splitlines():
+        if "USB Audio" in line and "card" in line:
+            # e.g. "card 1: UACDemoV10 [UACDemoV1.0], device 0: USB Audio [USB Audio]"
+            card = line.split(":")[0].replace("card", "").strip()
+            logger.info("Auto-detected USB audio: card %s", card)
+            return f"hw:{card},0"
+    return None
 
 # Channel 0 is reserved for ambient/looping sounds
 AMBIENT_CHANNEL = 0
@@ -34,10 +54,26 @@ class AudioManager:
         self._sound_dir = sound_dir.resolve()
         self._config = config
         self._sounds: dict[str, pygame.mixer.Sound] = {}
+        self._path_index: dict[str, Path] | None = None  # cached by _scan_sounds
         self._next_effect_channel = EFFECT_CHANNEL_START
+        self._next_sound_index = -1
+        self._bg_index = -1
         self._mixer_ok = False
-        self._volume = min(config.default_volume, config.max_volume)
+        # Track last channel used per category, so we only stop our own
+        self._category_channel: dict[str, int] = {}
         self._max_volume = config.max_volume
+        self._volumes: dict[str, int] = {
+            "background": min(config.background_volume, config.max_volume),
+            "eki-melo": min(config.default_volume, config.max_volume),
+            "announcements": min(config.default_volume, config.max_volume),
+        }
+
+        # Auto-detect USB speaker so we don't depend on .asoundrc
+        usb_dev = _detect_usb_speaker()
+        if usb_dev:
+            os.environ["SDL_AUDIODRIVER"] = "alsa"
+            os.environ["AUDIODEV"] = usb_dev
+            logger.info("Using audio device: %s", usb_dev)
 
         try:
             pygame.mixer.init(
@@ -47,20 +83,22 @@ class AudioManager:
             )
             pygame.mixer.set_num_channels(config.channels)
             self._mixer_ok = True
-            self._apply_volume()
             logger.info(
-                "Audio initialised: %dHz, %d channels, buffer %d, volume %d%% (max %d%%)",
+                "Audio initialised: %dHz, %d channels, buffer %d, max %d%%, bg %d%%",
                 config.frequency,
                 config.channels,
                 config.buffer,
-                self._volume,
                 self._max_volume,
+                self._volumes["background"],
             )
         except pygame.error as e:
             logger.warning("Audio device unavailable: %s — running without audio", e)
 
     def _scan_sounds(self) -> dict[str, Path]:
-        """Scan sound directory (recursively) and build ID-to-path index."""
+        """Scan sound directory (recursively) and build ID-to-path index. Cached."""
+        if self._path_index is not None:
+            return self._path_index
+
         index: dict[str, Path] = {}
         if not self._sound_dir.exists():
             logger.warning("Sound directory does not exist: %s", self._sound_dir)
@@ -69,14 +107,10 @@ class AudioManager:
         for f in sorted(self._sound_dir.rglob("*")):
             if not f.is_file() or f.suffix.lower() not in ALLOWED_EXTENSIONS:
                 continue
-            stem = f.stem
-            # Register by stem name (e.g., "horn", "seseragi")
-            index[stem] = f
-            # Also register by numeric ID if stem is a number
-            if stem.isdigit():
-                index[stem] = f  # already there, but explicit
-            # Also register by full filename
+            index[f.stem] = f
             index[f.name] = f
+
+        self._path_index = index
         return index
 
     def _get_sound(self, path: Path) -> pygame.mixer.Sound:
@@ -87,8 +121,8 @@ class AudioManager:
             logger.debug("Loaded sound: %s", path.name)
         return self._sounds[key]
 
-    def _pick_effect_channel(self) -> pygame.mixer.Channel:
-        """Round-robin through effect channels (1..N-1)."""
+    def _pick_effect_channel(self, category: str = "") -> tuple[pygame.mixer.Channel, int]:
+        """Round-robin through effect channels (1..N-1). Returns (channel, channel_num)."""
         max_ch = self._config.channels - 1
         if max_ch < EFFECT_CHANNEL_START:
             max_ch = EFFECT_CHANNEL_START
@@ -96,7 +130,23 @@ class AudioManager:
         self._next_effect_channel = EFFECT_CHANNEL_START + (
             (ch_num - EFFECT_CHANNEL_START + 1) % max_ch
         )
-        return pygame.mixer.Channel(ch_num)
+        if category:
+            self._category_channel[category] = ch_num
+        return pygame.mixer.Channel(ch_num), ch_num
+
+    def _category_of(self, path: Path) -> str:
+        """Return the category (subdirectory name) of a sound file."""
+        if path.parent == self._sound_dir:
+            return ""
+        try:
+            return path.relative_to(self._sound_dir).parts[0]
+        except (ValueError, IndexError):
+            return ""
+
+    def _volume_for(self, category: str) -> float:
+        """Return pygame volume float (0.0-1.0) for a category."""
+        level = self._volumes.get(category, self._volumes.get("eki-melo", 50))
+        return level / 100.0
 
     def resolve(self, sound_id: str) -> Path | None:
         """Resolve a sound ID to a file path."""
@@ -112,16 +162,11 @@ class AudioManager:
             if path.name in seen:
                 continue
             seen.add(path.name)
-            # Category = immediate subdirectory name (e.g. "eki-melo", "announcements")
-            try:
-                category = path.relative_to(self._sound_dir).parts[0] if path.parent != self._sound_dir else ""
-            except (ValueError, IndexError):
-                category = ""
             result.append(
                 SoundInfo(
                     id=path.stem,
                     filename=path.name,
-                    category=category,
+                    category=self._category_of(path),
                     numeric=path.stem.isdigit(),
                 )
             )
@@ -138,15 +183,21 @@ class AudioManager:
             return PlayResult(status="no_audio", sound_id=sound_id, filename=path.name)
 
         sound = self._get_sound(path)
+        category = self._category_of(path)
+        vol = self._volume_for(category)
 
         if loop:
             ch = pygame.mixer.Channel(AMBIENT_CHANNEL)
+            ch.set_volume(vol)
             ch.play(sound, loops=-1)
-            logger.info("Looping: %s (ambient channel)", path.name)
+            logger.info("Looping: %s (ambient, vol %d%%)", path.name, int(vol * 100))
         else:
-            ch = self._pick_effect_channel()
+            # Stop previous sound in same category only
+            self._stop_category(category)
+            ch, _ = self._pick_effect_channel(category)
+            ch.set_volume(vol)
             ch.play(sound)
-            logger.info("Playing: %s", path.name)
+            logger.info("Playing: %s (vol %d%%)", path.name, int(vol * 100))
 
         return PlayResult(status="playing", sound_id=sound_id, filename=path.name)
 
@@ -171,23 +222,26 @@ class AudioManager:
                 ch.stop()
                 logger.info("Stopped: %s (channel %d)", path.name, i)
 
-    def play_random(self) -> PlayResult | None:
-        """Play a random sound."""
-        sounds = self.list_sounds()
-        if not sounds:
-            return None
-        choice = random_mod.choice(sounds)
-        return self.play(choice.id)
+    def _stop_category(self, category: str) -> None:
+        """Stop only the channel belonging to this category."""
+        if not self._mixer_ok or not category:
+            return
+        ch_num = self._category_channel.get(category)
+        if ch_num is not None:
+            ch = pygame.mixer.Channel(ch_num)
+            if ch.get_busy():
+                ch.stop()
 
-    def play_next(self) -> PlayResult | None:
-        """Play the next sound in sequence (cycles)."""
-        sounds = self.list_sounds()
-        if not sounds:
-            return None
-        self._next_sound_index = (getattr(self, "_next_sound_index", -1) + 1) % len(sounds)
-        return self.play(sounds[self._next_sound_index].id)
+    def is_playing(self) -> bool:
+        """Return True if any channel is currently playing."""
+        if not self._mixer_ok:
+            return False
+        return any(
+            pygame.mixer.Channel(i).get_busy()
+            for i in range(self._config.channels)
+        )
 
-    def _list_dir(self, subdir: str) -> list[Path]:
+    def list_dir(self, subdir: str) -> list[Path]:
         """List sound files in a subdirectory."""
         d = self._sound_dir / subdir
         if not d.exists():
@@ -197,65 +251,22 @@ class AudioManager:
             if f.is_file() and f.suffix.lower() in ALLOWED_EXTENSIONS
         )
 
-    def play_random_from(self, subdir: str) -> PlayResult | None:
-        """Play a random sound from a subdirectory."""
-        files = self._list_dir(subdir)
-        if not files:
-            return None
-        path = random_mod.choice(files)
-        return self.play(path.stem)
+    def get_volumes(self) -> dict:
+        """Return all category volumes and max."""
+        return {"max_volume": self._max_volume, **self._volumes}
 
-    def play_announcement_pair(self) -> PlayResult | None:
-        """Play a random JP announcement, then queue its EN counterpart."""
-        files = self._list_dir("announcements")
-        jp_files = [f for f in files if f.stem.endswith("_jp")]
-        if not jp_files:
-            return None
-
-        jp = random_mod.choice(jp_files)
-        # Find EN counterpart: same name with _en instead of _jp
-        en_stem = jp.stem.rsplit("_jp", 1)[0] + "_en"
-        en_candidates = [f for f in files if f.stem == en_stem]
-
-        if not self._mixer_ok:
-            logger.warning("No audio device — skipping announcement pair")
-            return PlayResult(status="no_audio", sound_id=jp.stem, filename=jp.name)
-
-        jp_sound = self._get_sound(jp)
-        ch = self._pick_effect_channel()
-        ch.play(jp_sound)
-        logger.info("Announcement pair: %s", jp.name)
-
-        # Queue the EN counterpart on the same channel
-        if en_candidates:
-            en = en_candidates[0]
-            en_sound = self._get_sound(en)
-            ch.queue(en_sound)
-            logger.info("Announcement queued: %s", en.name)
-
-        return PlayResult(status="playing", sound_id=jp.stem, filename=jp.name)
-
-    def _apply_volume(self) -> None:
-        """Apply current volume to all channels."""
-        vol = self._volume / 100.0
-        for i in range(self._config.channels):
-            pygame.mixer.Channel(i).set_volume(vol)
-
-    def get_volume(self) -> int:
-        """Return current volume as percentage."""
-        return self._volume
-
-    def get_max_volume(self) -> int:
-        """Return max volume as percentage."""
-        return self._max_volume
-
-    def set_volume(self, level: int) -> int:
-        """Set volume (0-100), clamped to max. Returns actual volume set."""
-        self._volume = max(0, min(level, self._max_volume))
-        if self._mixer_ok:
-            self._apply_volume()
-        logger.info("Volume set to %d%%", self._volume)
-        return self._volume
+    def set_volume(self, category: str, level: int) -> int:
+        """Set volume for a category (0-100), clamped to max. Returns actual level."""
+        if category not in self._volumes:
+            self._volumes[category] = 0
+        self._volumes[category] = max(0, min(level, self._max_volume))
+        # Apply immediately to any currently-playing channel 0 if background
+        if self._mixer_ok and category == "background":
+            ch = pygame.mixer.Channel(AMBIENT_CHANNEL)
+            if ch.get_busy():
+                ch.set_volume(self._volumes[category] / 100.0)
+        logger.info("Volume %s set to %d%%", category, self._volumes[category])
+        return self._volumes[category]
 
     def cleanup(self) -> None:
         """Stop everything and quit the mixer."""
@@ -265,5 +276,6 @@ class AudioManager:
         logger.info("Audio cleaned up")
 
     def invalidate_cache(self) -> None:
-        """Clear cached Sound objects (call after uploading new files)."""
+        """Clear cached Sound objects and path index (call after uploading new files)."""
         self._sounds.clear()
+        self._path_index = None

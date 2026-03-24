@@ -153,7 +153,20 @@
       color: var(--text-dim);
       font-weight: 600;
       margin-bottom: 0.75rem;
+      cursor: pointer;
+      user-select: none;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
     }
+    .sound-section h2::before {
+      content: '▾';
+      font-size: 0.7rem;
+      transition: transform 0.15s;
+      display: inline-block;
+    }
+    .sound-section.collapsed h2::before { transform: rotate(-90deg); }
+    .sound-section.collapsed .sound-list { display: none; }
     .sound-item {
       display: flex;
       align-items: center;
@@ -203,9 +216,38 @@
     .sound-actions button:hover { color: #fff; background: var(--yamanote); border-color: var(--yamanote); }
     .sound-actions .loop-active { border-color: var(--orange); color: var(--orange); background: rgba(236,112,29,0.08); }
 
-    .upload-area {
-      margin-top: 1.5rem;
-      padding: 1.25rem;
+    .section-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .section-header h2 { margin-bottom: 0; flex: 1; }
+    .upload-btn {
+      padding: 0.15rem 0.5rem;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text-dim);
+      font-size: 0.7rem;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .upload-btn:hover { color: var(--yamanote); border-color: var(--yamanote); }
+
+    .modal-overlay {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.6);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 100;
+    }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      width: 90%; max-width: 400px;
+    }
+    .modal h3 {
+      font-size: 0.9rem; font-weight: 600; margin-bottom: 1rem; color: var(--text);
+    }
+    .modal .drop-zone {
+      padding: 2rem 1rem;
       border: 2px dashed var(--border);
       border-radius: 8px;
       text-align: center;
@@ -214,9 +256,16 @@
       cursor: pointer;
       transition: all 0.15s;
     }
-    .upload-area:hover { border-color: var(--yamanote); color: var(--yamanote); }
-    .upload-area.dragging { border-color: var(--yamanote); background: rgba(46,197,48,0.05); }
-    .upload-area input { display: none; }
+    .modal .drop-zone:hover { border-color: var(--yamanote); color: var(--yamanote); }
+    .modal .drop-zone.dragging { border-color: var(--yamanote); background: rgba(46,197,48,0.05); }
+    .modal .drop-zone input { display: none; }
+    .modal .modal-close {
+      display: block; width: 100%; margin-top: 1rem;
+      padding: 0.5rem; border: 1px solid var(--border); border-radius: 6px;
+      background: transparent; color: var(--text-dim); font-size: 0.85rem;
+      cursor: pointer;
+    }
+    .modal .modal-close:hover { color: var(--text); border-color: var(--text-dim); }
 
     .empty { text-align: center; color: var(--text-dim); padding: 2rem 0; font-size: 0.9rem; }
   </style>
@@ -235,11 +284,10 @@
     <button class="stop-btn" @click="stopAll">Stop</button>
   </div>
 
-  <div class="volume-control">
-    <label>Vol</label>
-    <input type="range" min="0" :max="maxVolume" :value="volume" @input="onVolumeInput" @change="onVolumeChange">
-    <span class="vol-value">{{ volume }}</span>
-    <span class="vol-max">/ {{ maxVolume }}</span>
+  <div class="volume-control" v-for="vc in volumeControls" :key="vc.key">
+    <label>{{ vc.label }}</label>
+    <input type="range" min="0" :max="maxVolume" :value="volumes[vc.key]" @input="onVolInput(vc.key, $event)" @change="onVolChange(vc.key, $event)">
+    <span class="vol-value">{{ volumes[vc.key] }}</span>
   </div>
 
   <div class="status-bar">
@@ -248,55 +296,77 @@
   </div>
 
   <!-- Eki-Melo -->
-  <div v-if="ekiMelo.length" class="sound-section">
-    <h2>Eki-Melo ({{ ekiMelo.length }})</h2>
-    <div v-for="s in ekiMelo" :key="s.id" class="sound-item eki-melo">
-      <span class="sound-name">{{ s.id }}</span>
-      <div class="sound-actions">
-        <button @click="play(s.id)">Play</button>
-        <button @click="toggleLoop(s.id)" :class="{ 'loop-active': looping === s.id }">Loop</button>
-        <button @click="stop(s.id)">Stop</button>
+  <div v-if="ekiMelo.length" class="sound-section" :class="{ collapsed: !sections.ekiMelo }">
+    <div class="section-header">
+      <h2 @click="sections.ekiMelo = !sections.ekiMelo">Eki-Melo ({{ ekiMelo.length }})</h2>
+      <button class="upload-btn" @click.stop="openUpload('eki-melo')">+ Add</button>
+    </div>
+    <div class="sound-list">
+      <div v-for="s in ekiMelo" :key="s.id" class="sound-item eki-melo">
+        <span class="sound-name">{{ s.id }}</span>
+        <div class="sound-actions">
+          <button @click="play(s.id)">Play</button>
+          <button @click="toggleLoop(s.id)" :class="{ 'loop-active': looping === s.id }">Loop</button>
+          <button @click="stop(s.id)">Stop</button>
+        </div>
       </div>
     </div>
   </div>
 
   <!-- Announcements -->
-  <div v-if="announcements.length" class="sound-section">
-    <h2>Announcements ({{ announcements.length }})</h2>
-    <div v-for="s in announcements" :key="s.id" class="sound-item">
-      <span class="sound-name">{{ displayName(s) }}</span>
-      <span class="lang-badge" :class="langOf(s)">{{ langOf(s) }}</span>
-      <div class="sound-actions">
-        <button @click="play(s.id)">Play</button>
-        <button @click="stop(s.id)">Stop</button>
+  <div v-if="announcements.length" class="sound-section" :class="{ collapsed: !sections.announcements }">
+    <div class="section-header">
+      <h2 @click="sections.announcements = !sections.announcements">Announcements ({{ announcements.length }})</h2>
+      <button class="upload-btn" @click.stop="openUpload('announcements')">+ Add</button>
+    </div>
+    <div class="sound-list">
+      <div v-for="s in announcements" :key="s.id" class="sound-item">
+        <span class="sound-name">{{ displayName(s) }}</span>
+        <span class="lang-badge" :class="langOf(s)">{{ langOf(s) }}</span>
+        <div class="sound-actions">
+          <button @click="play(s.id)">Play</button>
+          <button @click="stop(s.id)">Stop</button>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- Other sounds -->
-  <div v-if="otherSounds.length" class="sound-section">
-    <h2>Other ({{ otherSounds.length }})</h2>
-    <div v-for="s in otherSounds" :key="s.id" class="sound-item">
-      <span class="sound-name">{{ s.filename }}</span>
-      <span class="sound-id">{{ s.id }}</span>
-      <div class="sound-actions">
-        <button @click="play(s.id)">Play</button>
-        <button @click="toggleLoop(s.id)" :class="{ 'loop-active': looping === s.id }">Loop</button>
-        <button @click="stop(s.id)">Stop</button>
+  <!-- Background -->
+  <div v-if="background.length" class="sound-section" :class="{ collapsed: !sections.background }">
+    <div class="section-header">
+      <h2 @click="sections.background = !sections.background">Background ({{ background.length }})</h2>
+      <button class="upload-btn" @click.stop="openUpload('background')">+ Add</button>
+    </div>
+    <div class="sound-list">
+      <div v-for="s in background" :key="s.id" class="sound-item">
+        <span class="sound-name">{{ s.id }}</span>
+        <div class="sound-actions">
+          <button @click="play(s.id)">Play</button>
+          <button @click="toggleLoop(s.id)" :class="{ 'loop-active': looping === s.id }">Loop</button>
+          <button @click="stop(s.id)">Stop</button>
+        </div>
       </div>
     </div>
   </div>
 
   <div v-if="sounds.length === 0" class="empty">No sounds found</div>
 
-  <div class="upload-area"
-       :class="{ dragging }"
-       @click="$refs.fileInput.click()"
-       @dragover.prevent="dragging = true"
-       @dragleave="dragging = false"
-       @drop.prevent="onDrop">
-    <input ref="fileInput" type="file" accept=".wav,.mp3,.ogg" @change="onFileSelect">
-    Drop a sound file here or click to upload (.wav, .mp3, .ogg)
+  <!-- Upload modal -->
+  <div v-if="uploadCategory" class="modal-overlay" @click.self="uploadCategory = null">
+    <div class="modal">
+      <h3>Upload to {{ uploadCategory }}</h3>
+      <div class="drop-zone"
+           :class="{ dragging }"
+           @click="$refs.fileInput.click()"
+           @dragover.prevent="dragging = true"
+           @dragleave="dragging = false"
+           @drop.prevent="onDrop">
+        <input ref="fileInput" type="file" accept=".wav,.mp3,.ogg" @change="onFileSelect">
+        Drop a file here or click to browse<br>
+        <small>.wav, .mp3, .ogg</small>
+      </div>
+      <button class="modal-close" @click="uploadCategory = null">Cancel</button>
+    </div>
   </div>
 </div>
 
@@ -310,8 +380,15 @@ createApp({
     const statusClass = ref('')
     const looping = ref(null)
     const dragging = ref(false)
-    const volume = ref(50)
+    const sections = Vue.reactive({ ekiMelo: false, announcements: false, background: false })
+    const uploadCategory = ref(null)
+    const volumes = ref({ background: 30, 'eki-melo': 50, announcements: 50 })
     const maxVolume = ref(80)
+    const volumeControls = [
+      { key: 'background', label: 'BG' },
+      { key: 'eki-melo', label: 'Melo' },
+      { key: 'announcements', label: 'Ann' },
+    ]
 
     const ekiMelo = computed(() =>
       sounds.value.filter(s => s.category === 'eki-melo')
@@ -319,11 +396,9 @@ createApp({
     const announcements = computed(() =>
       sounds.value.filter(s => s.category === 'announcements')
     )
-    const otherSounds = computed(() => {
-      const ekiIds = new Set(ekiMelo.value.map(s => s.id))
-      const annIds = new Set(announcements.value.map(s => s.id))
-      return sounds.value.filter(s => !ekiIds.has(s.id) && !annIds.has(s.id))
-    })
+    const background = computed(() =>
+      sounds.value.filter(s => s.category === 'background')
+    )
 
     function langOf(s) {
       if (s.id.endsWith('_jp')) return 'jp'
@@ -347,29 +422,34 @@ createApp({
       }
     }
 
-    let volumeTimeout = null
+    const volTimeouts = {}
 
-    async function loadVolume() {
+    async function loadVolumes() {
       try {
         const res = await api('/volume')
         const data = await res.json()
-        volume.value = data.volume
         maxVolume.value = data.max_volume
+        for (const k of ['background', 'eki-melo', 'announcements']) {
+          if (data[k] !== undefined) volumes.value[k] = data[k]
+        }
       } catch { /* use defaults */ }
     }
 
-    function onVolumeInput(e) {
-      volume.value = parseInt(e.target.value)
+    function onVolInput(cat, e) {
+      volumes.value[cat] = parseInt(e.target.value)
     }
 
-    function onVolumeChange(e) {
+    function onVolChange(cat, e) {
       const level = parseInt(e.target.value)
-      clearTimeout(volumeTimeout)
-      volumeTimeout = setTimeout(async () => {
+      clearTimeout(volTimeouts[cat])
+      volTimeouts[cat] = setTimeout(async () => {
         try {
-          const res = await api(`/volume/${level}`)
+          const res = await api(`/volume/${cat}/${level}`)
           const data = await res.json()
-          volume.value = data.volume
+          maxVolume.value = data.max_volume
+          for (const k of ['background', 'eki-melo', 'announcements']) {
+            if (data[k] !== undefined) volumes.value[k] = data[k]
+          }
         } catch {
           setStatus('Volume change failed', 'error')
         }
@@ -473,14 +553,21 @@ createApp({
       }
     }
 
+    function openUpload(cat) {
+      uploadCategory.value = cat
+    }
+
     async function uploadFile(file) {
+      const cat = uploadCategory.value || ''
+      const url = cat ? `/api/upload?category=${encodeURIComponent(cat)}` : '/api/upload'
       const form = new FormData()
       form.append('file', file)
       try {
-        const res = await fetch('/api/upload', { method: 'POST', body: form })
+        const res = await fetch(url, { method: 'POST', body: form })
         const data = await res.json()
         if (res.ok) {
-          setStatus(`Uploaded: ${data.filename}`, '')
+          setStatus(`Uploaded: ${data.filename} → ${cat}`, '')
+          uploadCategory.value = null
           await loadSounds()
         } else {
           setStatus(data.detail || 'Upload failed', 'error')
@@ -501,16 +588,17 @@ createApp({
       if (file) uploadFile(file)
     }
 
-    onMounted(() => { loadSounds(); loadVolume() })
+    onMounted(() => { loadSounds(); loadVolumes() })
 
     return {
-      sounds, ekiMelo, announcements, otherSounds,
+      sounds, ekiMelo, announcements, background, sections,
       statusText, statusClass, looping, dragging,
-      volume, maxVolume,
+      volumes, maxVolume, volumeControls,
+      uploadCategory, openUpload,
       langOf, displayName,
       play, toggleLoop, stop, stopAll,
       playRandom, playAnnouncement, playEkiMelo,
-      onVolumeInput, onVolumeChange,
+      onVolInput, onVolChange,
       onFileSelect, onDrop
     }
   }

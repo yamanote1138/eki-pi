@@ -5,6 +5,7 @@ import time
 
 import websocket  # websocket-client
 
+from app import actions
 from app.audio import AudioManager
 from app.config import JMRIConfig
 
@@ -12,8 +13,6 @@ logger = logging.getLogger(__name__)
 
 # Default JMRI heartbeat is 15s; we send a ping at half that interval
 DEFAULT_HEARTBEAT_MS = 15000
-
-
 class JMRIClient:
     def __init__(self, config: JMRIConfig, audio: AudioManager) -> None:
         self._config = config
@@ -29,7 +28,7 @@ class JMRIClient:
         for m in config.event_mappings:
             key = (m.jmri_type.lower(), m.jmri_name, m.jmri_state.upper())
             self._event_map[key] = (m.action, m.sound, m.loop)
-            logger.info("JMRI mapping: %s → %s %s (loop=%s)", key, m.action, m.sound, m.loop)
+            logger.info("JMRI mapping: %s → %s %s", key, m.action, m.sound or "")
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True, name="jmri-client")
@@ -122,22 +121,28 @@ class JMRIClient:
             return
 
         action, sound_id, loop = mapping
-        logger.info("JMRI event matched: %s → %s", key, action)
+        logger.info("JMRI event: %s → %s", key, action)
+        self._dispatch(action, sound_id, loop)
+
+    def _dispatch(self, action: str, sound_id: str, loop: bool) -> None:
+        """Execute an action."""
         try:
             if action == "stop":
                 self._audio.stop()
             elif action == "random":
-                self._audio.play_random()
+                actions.play_random(self._audio)
             elif action == "next":
-                self._audio.play_next()
+                actions.play_next(self._audio)
             elif action == "announcement_pair":
-                self._audio.play_announcement_pair()
+                actions.play_announcement_pair(self._audio)
             elif action == "random_from":
-                self._audio.play_random_from(sound_id)
-            else:
+                actions.play_random_from(self._audio, sound_id)
+            elif action == "stop_or_background":
+                actions.stop_or_background(self._audio)
+            elif action == "play":
                 self._audio.play(sound_id, loop=loop)
         except Exception:
-            logger.exception("Error handling JMRI event %s", key)
+            logger.exception("Error dispatching action %s", action)
 
     # -- Heartbeat keepalive --------------------------------------------------
 
